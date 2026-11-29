@@ -9,7 +9,7 @@ import java.io.ByteArrayInputStream
  * Serves the bundled web app (APK assets) as a single-page app:
  *  - existing files are served as-is
  *  - unknown paths without a file extension (e.g. /orders, /topup/123) fall back to index.html
- *  - /api/* has no backend in standalone mode, so it fails fast with a JSON 404
+ *  - requests under /api/ have no backend in standalone mode, so it fails fast with a JSON 404
  */
 class SpaAssetPathHandler(context: Context) : WebViewAssetLoader.PathHandler {
     private val assets = WebViewAssetLoader.AssetsPathHandler(context)
