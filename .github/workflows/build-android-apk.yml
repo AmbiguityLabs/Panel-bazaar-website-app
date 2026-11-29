@@ -98,7 +98,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleDebug --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon 2>&1 | tee "$RUNNER_TEMP/gradle-debug.log"
 
       - name: Build Signed Release APK (in-place upgrade compatible)
         if: ${{ env.HAS_KEYSTORE == 'true' }}
@@ -111,7 +114,20 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/gradle-release.log"
+
+      - name: Summarize build errors
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          for f in "$RUNNER_TEMP"/gradle-*.log; do
+            [ -f "$f" ] || continue
+            msg=$(grep -E "^e: |What went wrong|Execution failed|error:|Caused by|FAILED" -A2 "$f" | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            [ -n "$msg" ] && echo "::error title=$(basename "$f")::$msg"
+          done
 
       - name: Prepare stable release APK filename
         if: ${{ env.HAS_KEYSTORE == 'true' }}
