@@ -31,13 +31,15 @@ android {
 
         val webAppUrl = ((project.findProperty("WEB_APP_URL") as String?)?.takeIf { it.isNotBlank() }
             ?: System.getenv("WEB_APP_URL")?.takeIf { it.isNotBlank() }
-            ?: "https://ais-pre-sqcmpofqfp3petjqqfa4ga-582643282139.asia-southeast1.run.app")
+            ?: "https://appassets.androidplatform.net")
             .trim()
             .trimEnd('/')
             .replace("\"", "")
 
+        // Standalone (bundled) mode has no backend, so no update manifest by default.
+        val isStandalone = webAppUrl.startsWith("https://appassets.androidplatform.net")
         val updateManifestUrl = (System.getenv("UPDATE_MANIFEST_URL")?.takeIf { it.isNotBlank() }
-            ?: "$webAppUrl/api/app-update")
+            ?: if (isStandalone) "" else "$webAppUrl/api/app-update")
             .trim()
             .replace("\"", "")
 

@@ -23,7 +23,7 @@ try {
 }
 
 // PWA: Service Worker Registration
-if ('serviceWorker' in navigator && !(window as any).Capacitor?.isNativePlatform?.()) {
+if ('serviceWorker' in navigator && !(window as any).Capacitor?.isNativePlatform?.() && !(window as any).AndroidBridge) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(err => {
       console.warn('SW registration failed:', err);

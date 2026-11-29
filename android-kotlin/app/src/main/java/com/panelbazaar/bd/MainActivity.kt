@@ -33,6 +33,7 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewAssetLoader
 import com.google.firebase.messaging.FirebaseMessaging
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -51,6 +52,16 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var currentPageTrusted = false
+
+    // Standalone mode: the built web app is bundled in the APK and served from a
+    // virtual https origin, so no hosting is needed. Only used when WEB_APP_URL
+    // points at that virtual host (the default).
+    private val assetLoader: WebViewAssetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .setDomain(STANDALONE_HOST)
+            .addPathHandler("/", SpaAssetPathHandler(this))
+            .build()
+    }
 
     private val tokenReadyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -219,6 +230,14 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
+                val uri = request?.url ?: return null
+                if (baseHost == STANDALONE_HOST && uri.host?.lowercase() == STANDALONE_HOST) {
+                    return assetLoader.shouldInterceptRequest(uri)
+                }
+                return null
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 currentPageTrusted = isTrustedUrl(url)
                 super.onPageStarted(view, url, favicon)
@@ -471,5 +490,9 @@ class MainActivity : AppCompatActivity() {
                 prompt.authenticate(info)
             }
         }
+    }
+
+    companion object {
+        const val STANDALONE_HOST = "appassets.androidplatform.net"
     }
 }

@@ -7,6 +7,11 @@ on:
       - master
     paths:
       - 'android-kotlin/**'
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
       - '.github/workflows/build-android-apk.yml'
     tags:
       - 'v*'
@@ -46,6 +51,28 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+
+      - name: Set up Node.js (for bundling the web app into the APK)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build web app and bundle it into the APK (no hosting needed)
+        shell: bash
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "::error::Add repository secrets VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (anon/public key only, never service_role)."
+            exit 1
+          fi
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npx vite build
+          rm -rf android-kotlin/app/src/main/assets
+          mkdir -p android-kotlin/app/src/main/assets
+          cp -r dist/. android-kotlin/app/src/main/assets/
+          ls android-kotlin/app/src/main/assets
 
       - name: Decode google-services.json (for Firebase FCM Push)
         if: ${{ env.HAS_GOOGLE_SERVICES == 'true' }}
