@@ -37,8 +37,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses (SDK is preinstalled on ubuntu-latest)
+        shell: bash
+        run: |
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -111,3 +113,14 @@ jobs:
         with:
           files: android-kotlin/panel-bazaar-release.apk
           generate_release_notes: true
+
+      - name: Create private draft release (manual runs only)
+        if: ${{ github.event_name == 'workflow_dispatch' && env.HAS_KEYSTORE == 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          tag_name: build-${{ github.run_number }}
+          name: Manual build ${{ github.run_number }}
+          files: |
+            android-kotlin/panel-bazaar-release.apk
+            android-kotlin/app/build/outputs/apk/debug/app-debug.apk
