@@ -36,15 +36,25 @@ android {
             .trimEnd('/')
             .replace("\"", "")
 
-        // Standalone (bundled) mode has no backend, so no update manifest by default.
         val isStandalone = webAppUrl.startsWith("https://appassets.androidplatform.net")
+        val githubRepo = (System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+            ?: (project.findProperty("GITHUB_REPOSITORY") as String?)?.takeIf { it.isNotBlank() }
+            ?: "AmbiguityLabs/Panel-bazaar-website-app")
+            .trim()
+            .replace("\"", "")
+
         val updateManifestUrl = (System.getenv("UPDATE_MANIFEST_URL")?.takeIf { it.isNotBlank() }
-            ?: if (isStandalone) "" else "$webAppUrl/api/app-update")
+            ?: if (isStandalone) {
+                "https://github.com/$githubRepo/releases/download/latest-apk/update-manifest.json"
+            } else {
+                "$webAppUrl/api/app-update"
+            })
             .trim()
             .replace("\"", "")
 
         buildConfigField("String", "WEB_APP_URL", "\"$webAppUrl\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
+        buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
 
     signingConfigs {
@@ -86,6 +96,19 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "META-INF/*.version",
+                "META-INF/proguard/*",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json"
+            )
+        }
     }
 }
 

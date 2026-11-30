@@ -349,6 +349,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         NotificationHelper.clearUnreadBadge(this)
+        AppUpdater.onHostResume(this)
     }
 
     override fun onPause() {
@@ -890,6 +891,52 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 AppUpdater.checkForUpdate(this@MainActivity, silentIfLatest = false)
             }
+        }
+
+        @JavascriptInterface
+        fun syncRemoteUpdateConfig(
+            versionCode: Int,
+            versionName: String,
+            apkUrl: String,
+            changelog: String,
+            forceUpdate: Boolean,
+            minVersionCode: Int
+        ) {
+            if (!currentPageTrusted) return
+            AppUpdater.syncRemoteConfig(
+                activity = this@MainActivity,
+                versionCode = versionCode,
+                versionName = versionName,
+                apkUrl = apkUrl,
+                changelog = changelog,
+                forceUpdate = forceUpdate,
+                minVersionCode = minVersionCode
+            )
+        }
+
+        @JavascriptInterface
+        fun installRemoteUpdate(
+            versionCode: Int,
+            versionName: String,
+            apkUrl: String,
+            changelog: String,
+            forceUpdate: Boolean
+        ) {
+            if (!currentPageTrusted) return
+            AppUpdater.installRemoteUpdate(
+                activity = this@MainActivity,
+                versionCode = versionCode,
+                versionName = versionName,
+                apkUrl = apkUrl,
+                changelog = changelog,
+                forceUpdate = forceUpdate
+            )
+        }
+
+        @JavascriptInterface
+        fun setLauncherIconStyle(style: String) {
+            if (!currentPageTrusted) return
+            LauncherIconManager.applyIconStyle(applicationContext, style)
         }
 
         @JavascriptInterface

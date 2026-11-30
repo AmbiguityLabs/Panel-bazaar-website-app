@@ -20,6 +20,12 @@ import {
   Upload,
   Cloud,
   Link2,
+  BookOpen,
+  Image as ImageIcon,
+  FileText,
+  Video,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import type { Category, Package, Product, ProductResource } from '../types';
 import { isSafeActionUrl, normalizeProductResources } from '../utils/maintenance';
@@ -238,22 +244,56 @@ export default function AdminCatalogManager({
       e.preventDefault();
       setSavingRes(true);
       try {
+        const cleaned = resources
+          .map((r) => ({
+            label: r.label.trim(),
+            url: r.url.trim(),
+            kind: (r.kind || 'other') as ProductResource['kind'],
+            section: (r.section === 'tutorial' ? 'tutorial' : 'resource') as ProductResource['section'],
+            note: r.note?.trim() || undefined,
+            text_content: r.text_content?.trim() || undefined,
+            image_url: r.image_url?.trim() || undefined,
+          }))
+          .filter((r) => {
+            if (!r.label) return false;
+            if (r.section === 'tutorial') {
+              if (r.kind === 'text') return Boolean(r.text_content || r.note);
+              if (r.kind === 'image') return Boolean(r.image_url || r.url);
+            }
+            return Boolean(r.url);
+          });
+
         await onSaveProductResources(selectedProduct.id, {
           app_download_url: appUrl.trim(),
           app_download_label: appLabel.trim(),
           setup_guide: setupGuide,
-          resources: resources
-            .map((r) => ({
-              label: r.label.trim(),
-              url: r.url.trim(),
-              kind: r.kind || 'other',
-              note: r.note?.trim() || undefined,
-            }))
-            .filter((r) => r.label && r.url),
+          resources: cleaned,
         });
       } finally {
         setSavingRes(false);
       }
+    };
+
+    const resourceEntries = resources
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.section !== 'tutorial');
+
+    const tutorialEntries = resources
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.section === 'tutorial');
+
+    const moveTutorialStep = (sourceIdx: number, direction: -1 | 1) => {
+      const pos = tutorialEntries.findIndex((entry) => entry.index === sourceIdx);
+      const targetPos = pos + direction;
+      if (pos < 0 || targetPos < 0 || targetPos >= tutorialEntries.length) return;
+      const targetIdx = tutorialEntries[targetPos].index;
+      setResources((prev) => {
+        const next = [...prev];
+        const tmp = next[sourceIdx];
+        next[sourceIdx] = next[targetIdx];
+        next[targetIdx] = tmp;
+        return next;
+      });
     };
 
     return (
@@ -843,22 +883,30 @@ export default function AdminCatalogManager({
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs font-medium" style={{ color: 'var(--text-mute)' }}>
-              {isBn ? 'অ্যাপ ও সেটআপ গাইড (Description-এর App ট্যাবে দেখাবে)' : 'Setup & App Instructions (Shown in App & Setup tab)'}
+              {isBn
+                ? 'সেটআপ নির্দেশিকা সারাংশ (Description-এর Tutorial ট্যাবে প্রথমে দেখাবে)'
+                : 'Setup Guide Summary (Shown at top of Tutorial & Setup tab)'}
             </label>
             <textarea
               value={setupGuide}
               onChange={(e) => setSetupGuide(e.target.value)}
-              rows={4}
+              rows={3}
+              placeholder={isBn ? 'সংক্ষিপ্ত ইনস্টলেশন বা ব্যবহারের নিয়ম লিখুন...' : 'Write short installation or login instructions...'}
               style={{ ...fieldInputStyle, resize: 'vertical', lineHeight: 1.55 }}
             />
           </div>
 
-          {/* Extra Resources List (R2 Upload First, Backup URL Optional) */}
-          <div className="flex flex-col gap-2.5 pt-2" style={{ borderTop: '1px solid var(--line)' }}>
+          {/* Extra Downloadable Resources Attached Inside Product Description */}
+          <div className="flex flex-col gap-2.5 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold" style={{ color: 'var(--text-dim)' }}>
-                {isBn ? 'অতিরিক্ত রিসোর্স ফাইল (R2)' : 'Additional Resource Files (R2)'}
-              </span>
+              <div>
+                <span className="text-xs font-semibold block" style={{ color: 'var(--text-dim)' }}>
+                  {isBn ? 'অতিরিক্ত ডাউনলোড রিসোর্স (Description-এ যুক্ত থাকবে)' : 'Additional Download Resources (Attached in Description)'}
+                </span>
+                <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                  {isBn ? 'একাধিক অ্যাপ, কনফিগ বা জরুরি ফাইল যোগ করুন।' : 'Attach extra apps, config files, or helper zips directly under Description.'}
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <label
                   className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
@@ -875,8 +923,8 @@ export default function AdminCatalogManager({
                         ? 'আপলোড হচ্ছে...'
                         : 'Uploading...'
                       : isBn
-                        ? '+ R2 ফাইল যোগ করুন'
-                        : '+ Upload File to R2'}
+                        ? '+ ফাইল আপলোড'
+                        : '+ Upload File'}
                   </span>
                   <input
                     type="file"
@@ -908,6 +956,7 @@ export default function AdminCatalogManager({
                               label: uploaded.fileName,
                               url: uploaded.url,
                               kind,
+                              section: 'resource',
                               note: '',
                             },
                           ]);
@@ -925,7 +974,7 @@ export default function AdminCatalogManager({
                     const nextIdx = resources.length;
                     setResources((prev) => [
                       ...prev,
-                      { label: '', url: '', kind: 'app', note: '' },
+                      { label: '', url: '', kind: 'app', section: 'resource', note: '' },
                     ]);
                     setExpandedBackupRows((prev) => ({ ...prev, [nextIdx]: true }));
                   }}
@@ -941,17 +990,17 @@ export default function AdminCatalogManager({
               </div>
             </div>
 
-            {resources.length === 0 ? (
+            {resourceEntries.length === 0 ? (
               <div className="text-xs" style={{ color: 'var(--text-faint)' }}>
-                {isBn ? 'কোনো অতিরিক্ত রিসোর্স ফাইল যোগ করা হয়নি।' : 'No extra R2 resource files added yet.'}
+                {isBn ? 'কোনো অতিরিক্ত ডাউনলোড ফাইল যোগ করা হয়নি।' : 'No additional download files added yet.'}
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
-                {resources.map((res, idx) => {
+                {resourceEntries.map(({ item: res, index: idx }) => {
                   const showRowUrl = Boolean(expandedBackupRows[idx] || !res.url);
                   return (
                     <div
-                      key={idx}
+                      key={`res-${idx}`}
                       className="p-3 rounded-xl flex flex-col gap-2"
                       style={{ background: 'var(--input-bg)', border: '1px solid var(--line)' }}
                     >
@@ -959,6 +1008,7 @@ export default function AdminCatalogManager({
                         <input
                           type="text"
                           aria-label="Resource label"
+                          placeholder={isBn ? 'ফাইলের নাম / লেবেল' : 'Button label'}
                           value={res.label}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -985,6 +1035,7 @@ export default function AdminCatalogManager({
                         <input
                           type="text"
                           aria-label="Resource note"
+                          placeholder={isBn ? 'ছোট নোট (ঐচ্ছিক)' : 'Short note (optional)'}
                           value={res.note || ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1003,7 +1054,7 @@ export default function AdminCatalogManager({
                             }}
                           >
                             <Upload size={11} />
-                            <span>{uploadingResIdx === idx ? '...' : res.url ? 'R2' : 'Upload'}</span>
+                            <span>{uploadingResIdx === idx ? '...' : res.url ? 'Replace' : 'Upload'}</span>
                             <input
                               type="file"
                               accept=".apk,.ipa,.zip,.rar,.7z,.exe,.msi,.dmg,.deb,.pdf,.txt,.json,.cfg,.conf,.ini,.bin,.png,.jpg,.jpeg,.webp,.mp4,.webm"
@@ -1069,7 +1120,7 @@ export default function AdminCatalogManager({
                       {res.url && !showRowUrl && (
                         <div className="text-[11px] font-mono truncate flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
                           <CheckCircle size={11} className="shrink-0" />
-                          <span className="truncate">{res.url.split('/').pop() || res.url}</span>
+                          <span className="truncate">{res.url.startsWith('data:') ? 'Attached inline file' : (res.url.split('/').pop() || res.url)}</span>
                         </div>
                       )}
 
@@ -1077,6 +1128,7 @@ export default function AdminCatalogManager({
                         <input
                           type="text"
                           aria-label="Backup resource URL"
+                          placeholder="https://... or /api/files/..."
                           value={res.url}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1084,6 +1136,410 @@ export default function AdminCatalogManager({
                           }}
                           style={fieldInputStyle}
                         />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Structured Multi-Step Product Tutorial Builder (Image / Text / File or Video) */}
+          <div className="flex flex-col gap-3 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <BookOpen size={15} className="shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <span className="text-xs font-semibold block" style={{ color: 'var(--text)' }}>
+                    {isBn ? 'প্রোডাক্ট টিউটোরিয়াল বিল্ডার (ধাপে ধাপে ছবি, টেক্সট, ফাইল)' : 'Structured Product Tutorial Builder'}
+                  </span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-faint)' }}>
+                    {isBn
+                      ? 'প্রোডাক্ট Description-এর Tutorial ট্যাবে ধাপ অনুযায়ী দেখাবে।'
+                      : 'Shown inside the product Description -> Tutorial & Setup tab.'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIdx = resources.length;
+                    setResources((prev) => [
+                      ...prev,
+                      {
+                        label: isBn ? `ধাপ ${tutorialEntries.length + 1}: স্ক্রিনশট` : `Step ${tutorialEntries.length + 1}: Screenshot`,
+                        url: '',
+                        image_url: '',
+                        kind: 'image',
+                        section: 'tutorial',
+                        note: '',
+                      },
+                    ]);
+                    setExpandedBackupRows((prev) => ({ ...prev, [nextIdx]: false }));
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style={{
+                    background: 'var(--accent-s)',
+                    border: '1px solid var(--accent-g)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <ImageIcon size={12} /> {isBn ? '+ ছবি ধাপ' : '+ Image Step'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResources((prev) => [
+                      ...prev,
+                      {
+                        label: isBn ? `ধাপ ${tutorialEntries.length + 1}: নির্দেশনা` : `Step ${tutorialEntries.length + 1}: Instructions`,
+                        url: '',
+                        kind: 'text',
+                        section: 'tutorial',
+                        text_content: '',
+                        note: '',
+                      },
+                    ]);
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style={{
+                    background: 'var(--glass)',
+                    border: '1px solid var(--line-2)',
+                    color: 'var(--text)',
+                  }}
+                >
+                  <FileText size={12} /> {isBn ? '+ টেক্সট ধাপ' : '+ Text Step'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIdx = resources.length;
+                    setResources((prev) => [
+                      ...prev,
+                      {
+                        label: isBn ? `ধাপ ${tutorialEntries.length + 1}: ফাইল / ভিডিও` : `Step ${tutorialEntries.length + 1}: File / Video`,
+                        url: '',
+                        kind: 'video',
+                        section: 'tutorial',
+                        note: '',
+                      },
+                    ]);
+                    setExpandedBackupRows((prev) => ({ ...prev, [nextIdx]: true }));
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style={{
+                    background: 'var(--glass)',
+                    border: '1px solid var(--line-2)',
+                    color: 'var(--text-dim)',
+                  }}
+                >
+                  <Video size={12} /> {isBn ? '+ ফাইল / ভিডিও' : '+ File / Video'}
+                </button>
+              </div>
+            </div>
+
+            {tutorialEntries.length === 0 ? (
+              <div
+                className="p-3 rounded-xl text-xs"
+                style={{ background: 'var(--input-bg)', border: '1px dashed var(--line-2)', color: 'var(--text-faint)' }}
+              >
+                {isBn
+                  ? 'এখনও কোনো টিউটোরিয়াল ধাপ যোগ করা হয়নি। উপরে + ছবি ধাপ, + টেক্সট ধাপ বা + ফাইল/ভিডিও বাটনে চাপুন।'
+                  : 'No tutorial steps added yet. Use the buttons above to add Image, Text/Command, or File/Video steps.'}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {tutorialEntries.map(({ item: step, index: idx }, stepPos) => {
+                  const isImage = step.kind === 'image';
+                  const isText = step.kind === 'text';
+                  const imgSrc = step.image_url || (isImage ? step.url : '');
+                  const showTutUrl = Boolean(expandedBackupRows[idx] || (!isText && !imgSrc && !step.url));
+                  return (
+                    <div
+                      key={`tut-${idx}`}
+                      className="p-3.5 rounded-xl flex flex-col gap-2.5"
+                      style={{ background: 'var(--input-bg)', border: '1px solid var(--line)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-mono font-bold shrink-0"
+                            style={{
+                              background: 'var(--accent-s)',
+                              border: '1px solid var(--accent-g)',
+                              color: 'var(--accent)',
+                            }}
+                          >
+                            {stepPos + 1}
+                          </span>
+                          <input
+                            type="text"
+                            aria-label="Tutorial step title"
+                            placeholder={isBn ? 'ধাপের শিরোনাম...' : 'Step title...'}
+                            value={step.label}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, label: val } : item)));
+                            }}
+                            style={{ ...fieldInputStyle, flex: 1, minWidth: 160 }}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <select
+                            aria-label="Tutorial step type"
+                            value={step.kind || 'text'}
+                            onChange={(e) => {
+                              const val = e.target.value as ProductResource['kind'];
+                              setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, kind: val } : item)));
+                            }}
+                            style={{ ...fieldInputStyle, width: 'auto', minWidth: 96 }}
+                          >
+                            <option value="image">Image</option>
+                            <option value="text">Text</option>
+                            <option value="video">Video</option>
+                            <option value="setup">PDF / Doc</option>
+                            <option value="config">Config</option>
+                            <option value="app">App / APK</option>
+                          </select>
+                          <button
+                            type="button"
+                            disabled={stepPos === 0}
+                            onClick={() => moveTutorialStep(idx, -1)}
+                            title={isBn ? 'উপরে নিন' : 'Move Up'}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40"
+                            style={{
+                              background: 'var(--glass)',
+                              border: '1px solid var(--line-2)',
+                              color: 'var(--text-dim)',
+                            }}
+                          >
+                            <ArrowUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={stepPos === tutorialEntries.length - 1}
+                            onClick={() => moveTutorialStep(idx, 1)}
+                            title={isBn ? 'নিচে নিন' : 'Move Down'}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-40"
+                            style={{
+                              background: 'var(--glass)',
+                              border: '1px solid var(--line-2)',
+                              color: 'var(--text-dim)',
+                            }}
+                          >
+                            <ArrowDown size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResources((prev) => prev.filter((_, i) => i !== idx))}
+                            aria-label="Delete tutorial step"
+                            className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                            style={{
+                              background: 'rgba(239,68,68,0.08)',
+                              border: '1px solid rgba(239,68,68,0.2)',
+                              color: '#ef4444',
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isImage && (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {imgSrc && isSafeImg(imgSrc) && (
+                              <img
+                                src={imgSrc}
+                                alt={step.label}
+                                className="w-16 h-12 rounded-lg object-cover shrink-0 border"
+                                style={{ borderColor: 'var(--line)' }}
+                              />
+                            )}
+                            <label
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                              style={{
+                                background: 'var(--accent-s)',
+                                border: '1px solid var(--accent-g)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              <Upload size={12} />
+                              <span>
+                                {uploadingResIdx === idx
+                                  ? (isBn ? 'আপলোড হচ্ছে...' : 'Uploading...')
+                                  : imgSrc
+                                    ? (isBn ? 'ছবি পরিবর্তন' : 'Replace Image')
+                                    : (isBn ? 'ছবি আপলোড করুন' : 'Upload Screenshot')}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
+                                className="hidden"
+                                disabled={uploadingResIdx !== null}
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) return;
+                                  setUploadingResIdx(idx);
+                                  try {
+                                    const uploaded = await onUploadResource(file);
+                                    if (uploaded?.url) {
+                                      setResources((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, image_url: uploaded.url, url: uploaded.url } : item
+                                        )
+                                      );
+                                    }
+                                  } finally {
+                                    setUploadingResIdx(null);
+                                  }
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedBackupRows((prev) => ({ ...prev, [idx]: !prev[idx] }))}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer inline-flex items-center gap-1"
+                              style={{
+                                background: 'var(--glass)',
+                                border: '1px solid var(--line-2)',
+                                color: 'var(--text-mute)',
+                              }}
+                            >
+                              <Link2 size={11} /> {isBn ? 'ছবির URL' : 'Image URL'}
+                            </button>
+                          </div>
+                          {showTutUrl && (
+                            <input
+                              type="text"
+                              placeholder="https://... image URL"
+                              value={imgSrc}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setResources((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, image_url: val, url: val } : item))
+                                );
+                              }}
+                              style={fieldInputStyle}
+                            />
+                          )}
+                          <input
+                            type="text"
+                            placeholder={isBn ? 'ছবির নিচের ক্যাপশন / নোট (ঐচ্ছিক)' : 'Caption / note below image (optional)'}
+                            value={step.note || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, note: val } : item)));
+                            }}
+                            style={fieldInputStyle}
+                          />
+                        </div>
+                      )}
+
+                      {isText && (
+                        <div className="flex flex-col gap-2">
+                          <textarea
+                            rows={3}
+                            placeholder={isBn ? 'টিউটোরিয়াল টেক্সট, কমান্ড বা নির্দেশনা লিখুন (ইউজার ১-ক্লিকে Copy করতে পারবে)...' : 'Tutorial instructions, config snippet, or command (users get a 1-tap Copy button)...'}
+                            value={step.text_content ?? step.note ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setResources((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, text_content: val } : item))
+                              );
+                            }}
+                            style={{ ...fieldInputStyle, resize: 'vertical', lineHeight: 1.5 }}
+                          />
+                          <input
+                            type="text"
+                            placeholder={isBn ? 'অতিরিক্ত সাব-নোট (ঐচ্ছিক)' : 'Extra helper note (optional)'}
+                            value={step.note || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, note: val } : item)));
+                            }}
+                            style={fieldInputStyle}
+                          />
+                        </div>
+                      )}
+
+                      {!isImage && !isText && (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                              style={{
+                                background: 'var(--accent-s)',
+                                border: '1px solid var(--accent-g)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              <Upload size={12} />
+                              <span>
+                                {uploadingResIdx === idx
+                                  ? (isBn ? 'আপলোড হচ্ছে...' : 'Uploading...')
+                                  : step.url
+                                    ? (isBn ? 'ফাইল রিপ্লেস' : 'Replace File')
+                                    : (isBn ? 'ফাইল / ভিডিও আপলোড' : 'Upload File / Video')}
+                              </span>
+                              <input
+                                type="file"
+                                accept=".mp4,.webm,.pdf,.txt,.json,.cfg,.conf,.ini,.zip,.apk,.png,.jpg,.jpeg,.webp"
+                                className="hidden"
+                                disabled={uploadingResIdx !== null}
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (!file) return;
+                                  setUploadingResIdx(idx);
+                                  try {
+                                    const uploaded = await onUploadResource(file);
+                                    if (uploaded?.url) {
+                                      setResources((prev) =>
+                                        prev.map((item, i) => (i === idx ? { ...item, url: uploaded.url } : item))
+                                      );
+                                    }
+                                  } finally {
+                                    setUploadingResIdx(null);
+                                  }
+                                }}
+                              />
+                            </label>
+                            {step.url && (
+                              <span className="text-[11px] font-mono truncate max-w-[220px]" style={{ color: 'var(--accent)' }}>
+                                {step.url.startsWith('data:') ? 'Attached inline file' : (step.url.split('/').pop() || step.url)}
+                              </span>
+                            )}
+                          </div>
+                          {showTutUrl && (
+                            <input
+                              type="text"
+                              placeholder="https://... YouTube / Video / File download link"
+                              value={step.url}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, url: val } : item)));
+                              }}
+                              style={fieldInputStyle}
+                            />
+                          )}
+                          <input
+                            type="text"
+                            placeholder={isBn ? 'ধাপের বর্ণনা / নোট (ঐচ্ছিক)' : 'Step explanation / note (optional)'}
+                            value={step.note || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setResources((prev) => prev.map((item, i) => (i === idx ? { ...item, note: val } : item)));
+                            }}
+                            style={fieldInputStyle}
+                          />
+                        </div>
                       )}
                     </div>
                   );

@@ -9,11 +9,11 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Transaction } from '../types';
-import { User as UserIcon, RefreshCw, Copy, Check, LogOut, Settings, Award, History, TrendingUp, KeyRound, Loader2, Wallet, ShoppingBag, ShieldCheck } from 'lucide-react';
+import { User as UserIcon, RefreshCw, Copy, Check, LogOut, Settings, Award, History, TrendingUp, KeyRound, Loader2, Wallet, ShoppingBag, ShieldCheck, Smartphone, Download } from 'lucide-react';
 import { formatTransactionNote } from '../utils/duration';
 
 export default function Account() {
-  const { user, dbUser, balance, refreshBalance, updateProfileName } = useAuth();
+  const { user, dbUser, balance, siteSettings, refreshBalance, updateProfileName } = useAuth();
   const { showSuccess, showError } = useToast();
   const navigate = useNavigate();
 
@@ -290,6 +290,108 @@ export default function Account() {
             </button>
           </div>
         </div>
+
+        {/* ── App Updates (In-App OTA) ── */}
+        {(() => {
+          const isNativeApp = Boolean(window.AndroidBridge?.isNativeApp?.());
+          const installedCode = window.AndroidBridge?.getAppVersionCode?.() || 0;
+          const installedName = window.AndroidBridge?.getAppVersionName?.() || '';
+          const remoteUpdate = siteSettings?.app_update;
+          const hasRemoteNewer = Boolean(
+            remoteUpdate &&
+            remoteUpdate.apkUrl?.startsWith('https://') &&
+            remoteUpdate.versionCode > installedCode
+          );
+          if (!isNativeApp && !remoteUpdate?.apkUrl) return null;
+
+          const handleCheckOrUpdate = () => {
+            if (isNativeApp) {
+              if (hasRemoteNewer && remoteUpdate && window.AndroidBridge?.installRemoteUpdate) {
+                window.AndroidBridge.installRemoteUpdate(
+                  remoteUpdate.versionCode,
+                  remoteUpdate.versionName,
+                  remoteUpdate.apkUrl,
+                  remoteUpdate.changelog || '',
+                  Boolean(remoteUpdate.forceUpdate)
+                );
+                return;
+              }
+              if (window.AndroidBridge?.checkForUpdate) {
+                showSuccess('Checking for app updates…');
+                window.AndroidBridge.checkForUpdate();
+                return;
+              }
+            }
+            if (remoteUpdate?.apkUrl) {
+              window.location.href = remoteUpdate.apkUrl;
+            }
+          };
+
+          return (
+            <div style={{
+              background: 'var(--card-bg)',
+              border: hasRemoteNewer ? '1px solid var(--accent-g)' : '1px solid var(--card-border)',
+              borderRadius: 12,
+              padding: '1.125rem 1.25rem',
+              boxShadow: 'var(--shadow-card)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.85rem',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', minWidth: 0 }}>
+                <div style={{
+                  width: 38, height: 38, borderRadius: 10,
+                  background: hasRemoteNewer ? 'var(--accent-s)' : 'var(--bg-2)',
+                  border: `1px solid ${hasRemoteNewer ? 'var(--accent-g)' : 'var(--line-2)'}`,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  color: hasRemoteNewer ? 'var(--accent)' : 'var(--text-mute)',
+                  flexShrink: 0,
+                }}>
+                  <Smartphone size={18} />
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text)' }}>
+                      {isNativeApp ? 'App Version & Updates' : 'Android App'}
+                    </span>
+                    {isNativeApp && installedName && (
+                      <span className="badge badge-dim" style={{ fontFamily: 'var(--font-mono)' }}>
+                        v{installedName}
+                      </span>
+                    )}
+                    {hasRemoteNewer && remoteUpdate && (
+                      <span className="badge badge-green">
+                        v{remoteUpdate.versionName} Available
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--text-mute)', marginTop: 3 }}>
+                    {hasRemoteNewer && remoteUpdate?.changelog
+                      ? remoteUpdate.changelog
+                      : isNativeApp
+                        ? `Build #${installedCode || 1} — update in-app without losing data`
+                        : 'Download the latest signed APK release'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCheckOrUpdate}
+                className={hasRemoteNewer ? 'btn-accent' : 'btn-ghost'}
+                style={{ fontSize: '0.75rem', padding: '0.55rem 0.95rem', flexShrink: 0 }}
+              >
+                <Download size={14} />
+                {hasRemoteNewer
+                  ? `Update to v${remoteUpdate?.versionName}`
+                  : isNativeApp
+                    ? 'Check for Update'
+                    : 'Download APK'}
+              </button>
+            </div>
+          );
+        })()}
 
         {/* ── Settings ── */}
         <div style={{

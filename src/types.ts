@@ -27,8 +27,11 @@ export interface Category {
 export interface ProductResource {
   label: string;
   url: string;
-  kind?: 'app' | 'setup' | 'config' | 'video' | 'other';
+  kind?: 'app' | 'setup' | 'config' | 'video' | 'image' | 'text' | 'other';
   note?: string;
+  section?: 'resource' | 'tutorial';
+  text_content?: string;
+  image_url?: string;
 }
 
 export interface Product {
@@ -139,6 +142,8 @@ export interface TopupSession {
   status: 'pending' | 'completed' | 'failed' | 'declined' | 'cancelled' | string;
   txn_id: string | null;
   mfs_type: string | null;
+  sender_number?: string | null;
+  screenshot_url?: string | null;
   created_at: string;
   completed_at: string | null;
 }
@@ -153,10 +158,24 @@ export interface StockRequest {
   updated_at: string;
 }
 
+export interface AppUpdateConfig {
+  versionCode: number;
+  versionName: string;
+  apkUrl: string;
+  changelog: string;
+  forceUpdate?: boolean;
+  minVersionCode?: number;
+}
+
 export interface SiteSettings {
   site_name: string;
   site_logo_url: string;
   primary_color: string;
+  support_phone?: string;
+  payout_tutorial?: string;
+  launcher_icon_style?: string;
+  launcher_icon_url?: string;
+  app_update?: AppUpdateConfig | null;
 }
 
 export interface Announcement {
@@ -188,6 +207,22 @@ export interface NativeAndroidBridge {
   getAppVersionCode?: () => number;
   getAppVersionName?: () => string;
   checkForUpdate?: () => void;
+  setLauncherIconStyle?: (style: string) => void;
+  syncRemoteUpdateConfig?: (
+    versionCode: number,
+    versionName: string,
+    apkUrl: string,
+    changelog: string,
+    forceUpdate: boolean,
+    minVersionCode: number
+  ) => void;
+  installRemoteUpdate?: (
+    versionCode: number,
+    versionName: string,
+    apkUrl: string,
+    changelog: string,
+    forceUpdate: boolean
+  ) => void;
   getFcmToken?: () => string;
   copyToClipboard?: (text: string) => void;
   hapticFeedback?: () => void;

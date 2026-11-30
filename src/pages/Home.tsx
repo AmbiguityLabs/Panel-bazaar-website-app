@@ -6,9 +6,11 @@ import ProductCard from '../components/ProductCard';
 import UnifiedStoreSearch from '../components/UnifiedStoreSearch';
 import { useToast } from '../context/ToastContext';
 import { useLang } from '../context/LangContext';
-import { AlertCircle, Phone, Package as PackageIcon } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { AlertCircle, Phone, Package as PackageIcon, MessageCircle, Send } from 'lucide-react';
 import { findProductCategory } from '../utils/maintenance';
 import { getDurationSearchTokens } from '../utils/duration';
+import { buildSupportContactLinks } from '../utils/supportContact';
 
 const CATALOG_CACHE_KEY = 'pb_catalog_snapshot_v1';
 
@@ -54,6 +56,7 @@ function warmProductImageCache(productsList: Product[]) {
 }
 
 export default function Home() {
+  const { siteSettings } = useAuth();
   const { showError } = useToast();
   const { lang } = useLang();
   const isBn = lang === 'bn';
@@ -230,14 +233,55 @@ export default function Home() {
             )}
           </div>
 
-          <a
-            href="tel:01832538739"
-            className="inline-flex items-center gap-1.5 text-xs font-medium no-underline"
-            style={{ color: 'var(--text-mute)' }}
-          >
-            <Phone size={13} color="var(--accent)" />
-            <span className="font-mono">01832538739</span>
-          </a>
+          {(() => {
+            const support = buildSupportContactLinks(siteSettings?.support_phone);
+            return (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <a
+                  href={support.telHref}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline"
+                  style={{
+                    background: 'var(--bg-1)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--text-dim)',
+                  }}
+                >
+                  <Phone size={12} color="var(--accent)" />
+                  <span className="font-mono">{support.displayPhone}</span>
+                </a>
+                <a
+                  href={support.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Support on WhatsApp"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold no-underline"
+                  style={{
+                    background: 'rgba(37, 211, 102, 0.12)',
+                    border: '1px solid rgba(37, 211, 102, 0.3)',
+                    color: '#25D366',
+                  }}
+                >
+                  <MessageCircle size={12} />
+                  <span>WhatsApp</span>
+                </a>
+                <a
+                  href={support.telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Support on Telegram"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold no-underline"
+                  style={{
+                    background: 'rgba(34, 158, 217, 0.12)',
+                    border: '1px solid rgba(34, 158, 217, 0.3)',
+                    color: '#38bdf8',
+                  }}
+                >
+                  <Send size={12} />
+                  <span>Telegram</span>
+                </a>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Search & Category Toolbar */}

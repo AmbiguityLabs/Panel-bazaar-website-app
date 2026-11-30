@@ -31,6 +31,10 @@ const DEFAULT_SETTINGS: SiteSettings = {
   site_name: 'Panel Bazaar BD',
   site_logo_url: '',
   primary_color: '#10b981',
+  support_phone: '01832538739',
+  payout_tutorial: '',
+  launcher_icon_style: 'default',
+  launcher_icon_url: '',
 };
 
 /** Apply primary_color to CSS custom property --accent and derived vars */
@@ -60,6 +64,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearPasswordRecovery = useCallback(() => setIsPasswordRecovery(false), []);
 
+  const parseAppUpdateConfig = (raw: unknown) => {
+    if (!raw) return null;
+    try {
+      const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!obj || typeof obj !== 'object') return null;
+      const versionCode = Number((obj as any).versionCode) || 0;
+      const minVersionCode = Number((obj as any).minVersionCode) || 0;
+      const rawUrl = String((obj as any).apkUrl || '').trim();
+      const apkUrl = rawUrl.startsWith('https://') ? rawUrl : '';
+      const forceUpdate = Boolean((obj as any).forceUpdate);
+      const parsed = {
+        versionCode,
+        versionName: String((obj as any).versionName || (versionCode > 0 ? `1.0.${versionCode}` : '')).trim(),
+        apkUrl,
+        changelog: String((obj as any).changelog || '').trim(),
+        forceUpdate,
+        minVersionCode,
+      };
+      try {
+        window.AndroidBridge?.syncRemoteUpdateConfig?.(
+          parsed.versionCode,
+          parsed.versionName,
+          parsed.apkUrl,
+          parsed.changelog,
+          forceUpdate,
+          minVersionCode
+        );
+      } catch {}
+      if (versionCode <= 0 && !apkUrl && !forceUpdate && minVersionCode <= 0) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
   const fetchSiteSettings = useCallback(async () => {
     try {
       // Try key-value format first
@@ -70,26 +109,47 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (row.key === 'site_name') settings.site_name = row.value;
           if (row.key === 'site_logo_url') settings.site_logo_url = row.value;
           if (row.key === 'primary_color') settings.primary_color = row.value;
+          if (row.key === 'support_phone') settings.support_phone = row.value;
+          if (row.key === 'payout_tutorial') settings.payout_tutorial = row.value;
+          if (row.key === 'launcher_icon_style') settings.launcher_icon_style = row.value;
+          if (row.key === 'launcher_icon_url') settings.launcher_icon_url = row.value;
+          if (row.key === 'app_update_config') settings.app_update = parseAppUpdateConfig(row.value);
         });
-        const merged = {
+        const merged: SiteSettings = {
           site_name: settings.site_name || DEFAULT_SETTINGS.site_name,
           site_logo_url: settings.site_logo_url || DEFAULT_SETTINGS.site_logo_url,
           primary_color: settings.primary_color || DEFAULT_SETTINGS.primary_color,
+          support_phone: settings.support_phone || DEFAULT_SETTINGS.support_phone,
+          payout_tutorial: settings.payout_tutorial || '',
+          launcher_icon_style: settings.launcher_icon_style || 'default',
+          launcher_icon_url: settings.launcher_icon_url || '',
+          app_update: settings.app_update || null,
         };
         setSiteSettings(merged);
         applyAccentColor(merged.primary_color);
+        try {
+          window.AndroidBridge?.setLauncherIconStyle?.(merged.launcher_icon_style || 'default');
+        } catch {}
         return;
       }
       // Try row format (id=1)
       const { data: row } = await supabase.from('site_settings').select('*').eq('id', 1).single();
       if (row) {
-        const merged = {
+        const merged: SiteSettings = {
           site_name: row.site_name || DEFAULT_SETTINGS.site_name,
           site_logo_url: row.site_logo_url || DEFAULT_SETTINGS.site_logo_url,
           primary_color: row.primary_color || DEFAULT_SETTINGS.primary_color,
+          support_phone: row.support_phone || DEFAULT_SETTINGS.support_phone,
+          payout_tutorial: row.payout_tutorial || '',
+          launcher_icon_style: row.launcher_icon_style || 'default',
+          launcher_icon_url: row.launcher_icon_url || '',
+          app_update: parseAppUpdateConfig(row.app_update_config),
         };
         setSiteSettings(merged);
         applyAccentColor(merged.primary_color);
+        try {
+          window.AndroidBridge?.setLauncherIconStyle?.(merged.launcher_icon_style || 'default');
+        } catch {}
       }
     } catch (e) { console.warn('Failed to load site settings:', e); }
   }, []);

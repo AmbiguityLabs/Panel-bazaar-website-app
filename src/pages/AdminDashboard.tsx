@@ -58,12 +58,24 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
+  Phone,
+  BookOpen,
+  Camera,
+  Lock,
+  Unlock,
+  ZoomIn,
 } from 'lucide-react';
 import { useNotificationBadge, emitNotificationsUpdated } from '../hooks/useNotificationBadge';
 import AdminUnifiedSearch from '../components/AdminUnifiedSearch';
 import AdminCatalogManager, { type UploadedResourceResult } from '../components/AdminCatalogManager';
-import { formatMissingMigrationError, isSafeActionUrl } from '../utils/maintenance';
+import {
+  formatMissingMigrationError,
+  isSafeActionUrl,
+  normalizeProductResources,
+} from '../utils/maintenance';
 import { getMaskedStockSecret, getRawStockSecret } from '../utils/maskSecret';
+import { compressImageToWebpDataUrl, readSmallFileAsDataUrl } from '../utils/mediaClient';
+import { DEFAULT_SUPPORT_PHONE, buildSupportContactLinks } from '../utils/supportContact';
 import {
   type DurationUnit,
   encodeCompatDays,
@@ -73,6 +85,7 @@ import {
   sortPackagesByDuration,
 } from '../utils/duration';
 import FundHistoryLedger, {
+  normalizeTopupStatus,
   type TopupWithUser,
   type TransactionWithUser,
 } from '../components/FundHistoryLedger';
@@ -168,15 +181,7 @@ function Modal({
 }
 
 function isSafeImageUrl(url: string): boolean {
-  const trimmed = url.trim();
-  if (!trimmed) return false;
-  if (trimmed.startsWith('/api/media/')) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
+  return isSafeActionUrl(url);
 }
 
 const inputStyle: React.CSSProperties = {
@@ -271,6 +276,20 @@ export default function AdminDashboard() {
   const [brandName, setBrandName] = useState('');
   const [brandLogo, setBrandLogo] = useState('');
   const [brandColor, setBrandColor] = useState('#10b981');
+  const [supportPhone, setSupportPhone] = useState(DEFAULT_SUPPORT_PHONE);
+  const [payoutTutorial, setPayoutTutorial] = useState('');
+  const [launcherIconStyle, setLauncherIconStyle] = useState('default');
+  const [launcherIconUrl, setLauncherIconUrl] = useState('');
+  const [uploadingLauncherIcon, setUploadingLauncherIcon] = useState(false);
+  const [otaVersionCode, setOtaVersionCode] = useState('');
+  const [otaMinVersionCode, setOtaMinVersionCode] = useState('');
+  const [otaVersionName, setOtaVersionName] = useState('');
+  const [otaApkUrl, setOtaApkUrl] = useState('');
+  const [otaChangelog, setOtaChangelog] = useState('');
+  const [otaForceUpdate, setOtaForceUpdate] = useState(false);
+  const [savingOta, setSavingOta] = useState(false);
+  const [processingManualId, setProcessingManualId] = useState<string | null>(null);
+  const [screenshotPreview, setScreenshotPreview] = useState<{ url: string; title: string } | null>(null);
 
   // Search & filter states
   const [stockSearch, setStockSearch] = useState('');
@@ -314,10 +333,11 @@ export default function AdminDashboard() {
   const [pAppUrl, setPAppUrl] = useState('');
   const [pAppLabel, setPAppLabel] = useState('');
   const [pSetupGuide, setPSetupGuide] = useState('');
+  const [pResources, setPResources] = useState<ProductResource[]>([]);
   const [showThumbBackupUrl, setShowThumbBackupUrl] = useState(false);
   const [showModalAppBackupUrl, setShowModalAppBackupUrl] = useState(false);
 
-  // Media & Resource upload state (Cloudflare Worker / R2 + server fallback)
+  // Media & Resource upload state (Cloudflare Worker / R2 + standalone APK fallback)
   const [storageInfo, setStorageInfo] = useState<{
     configured: boolean;
     mode?: 'worker' | 'r2' | 'local';
@@ -546,16 +566,40 @@ export default function AdminDashboard() {
         setAnnouncements(anns || []);
 
         if (ss?.length) {
+          const applyOtaRaw = (raw: unknown) => {
+            if (!raw) return;
+            try {
+              const obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
+              if (obj && typeof obj === 'object') {
+                setOtaVersionCode((obj as any).versionCode ? String((obj as any).versionCode) : '');
+                setOtaMinVersionCode((obj as any).minVersionCode ? String((obj as any).minVersionCode) : '');
+                setOtaVersionName(String((obj as any).versionName || ''));
+                setOtaApkUrl(String((obj as any).apkUrl || ''));
+                setOtaChangelog(String((obj as any).changelog || ''));
+                setOtaForceUpdate(Boolean((obj as any).forceUpdate));
+              }
+            } catch {}
+          };
           const row = ss[0];
           if ('site_name' in row) {
             setBrandName(row.site_name || '');
             setBrandLogo(row.site_logo_url || '');
             setBrandColor(row.primary_color || '#10b981');
+            setSupportPhone((row as any).support_phone || DEFAULT_SUPPORT_PHONE);
+            setPayoutTutorial((row as any).payout_tutorial || '');
+            setLauncherIconStyle((row as any).launcher_icon_style || 'default');
+            setLauncherIconUrl((row as any).launcher_icon_url || '');
+            applyOtaRaw((row as any).app_update_config);
           } else {
             ss.forEach((x: any) => {
-              if (x.key === 'site_name') setBrandName(x.value);
-              if (x.key === 'site_logo_url') setBrandLogo(x.value);
-              if (x.key === 'primary_color') setBrandColor(x.value);
+              if (x.key === 'site_name') setBrandName(x.value || '');
+              if (x.key === 'site_logo_url') setBrandLogo(x.value || '');
+              if (x.key === 'primary_color') setBrandColor(x.value || '#10b981');
+              if (x.key === 'support_phone') setSupportPhone(x.value || DEFAULT_SUPPORT_PHONE);
+              if (x.key === 'payout_tutorial') setPayoutTutorial(x.value || '');
+              if (x.key === 'launcher_icon_style') setLauncherIconStyle(x.value || 'default');
+              if (x.key === 'launcher_icon_url') setLauncherIconUrl(x.value || '');
+              if (x.key === 'app_update_config') applyOtaRaw(x.value);
             });
           }
         }
@@ -593,7 +637,7 @@ export default function AdminDashboard() {
     })();
   }, [dbUser, reload, showError]);
 
-  const handleImageUpload = async (file: File | undefined, target: 'product' | 'logo') => {
+  const handleImageUpload = async (file: File | undefined, target: 'product' | 'logo' | 'launcher_icon') => {
     if (!file) return;
     const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
     if (!allowed.includes(file.type)) {
@@ -605,49 +649,58 @@ export default function AdminDashboard() {
       return;
     }
 
-    const setBusy = target === 'product' ? setUploadingThumb : setUploadingLogo;
+    const applyImageUrl = (url: string) => {
+      if (target === 'product') setPImg(url);
+      else if (target === 'launcher_icon') setLauncherIconUrl(url);
+      else setBrandLogo(url);
+    };
+
+    const setBusy =
+      target === 'product'
+        ? setUploadingThumb
+        : target === 'launcher_icon'
+          ? setUploadingLauncherIcon
+          : setUploadingLogo;
     setBusy(true);
     try {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        throw new Error(isBn ? 'সেশন পাওয়া যায়নি, আবার লগইন করুন' : 'Session expired, please sign in again');
+
+      if (session?.access_token) {
+        try {
+          const formData = new FormData();
+          formData.append('file', file);
+          const res = await fetch('/api/upload-thumbnail', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            body: formData,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.url) {
+            applyImageUrl(data.url);
+            const sizeLabel =
+              typeof data.processedBytes === 'number'
+                ? ` (${Math.max(1, Math.round(data.processedBytes / 1024))} KB WebP)`
+                : ' (WebP)';
+            showSuccess(
+              isBn
+                ? `WebP${sizeLabel} হিসেবে আপলোড হয়েছে! ডাটাবেজে রাখতে Save করুন।`
+                : `Uploaded${sizeLabel}! Save changes to store in DB.`
+            );
+            return;
+          }
+        } catch {
+          // Standalone APK or R2 unavailable -> use compressed WebP data URL fallback
+        }
       }
 
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const res = await fetch('/api/upload-thumbnail', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        body: formData,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.url) {
-        throw new Error(data?.error || 'Upload failed');
-      }
-
-      if (target === 'product') setPImg(data.url);
-      else setBrandLogo(data.url);
-
-      const sizeLabel =
-        typeof data.processedBytes === 'number'
-          ? ` (${Math.max(1, Math.round(data.processedBytes / 1024))} KB WebP)`
-          : ' (WebP)';
-
+      const dataUrl = await compressImageToWebpDataUrl(file, target === 'launcher_icon' ? 512 : 960, 0.82);
+      applyImageUrl(dataUrl);
       showSuccess(
-        data.storage === 'worker'
-          ? isBn
-            ? `WebP${sizeLabel} হিসেবে Worker (${storageInfo?.bucket || 'hacksekker'})-এ আপলোড হয়েছে! ডাটাবেজে রাখতে Save করুন।`
-            : `Uploaded${sizeLabel} via R2 Worker (${storageInfo?.bucket || 'hacksekker'})! Save to store in DB.`
-          : data.storage === 'r2'
-            ? isBn
-              ? `WebP${sizeLabel} হিসেবে R2 (${storageInfo?.bucket || 'hacksekker'})-এ আপলোড হয়েছে! ডাটাবেজে রাখতে Save করুন।`
-              : `Uploaded${sizeLabel} to R2 (${storageInfo?.bucket || 'hacksekker'})! Save to store in DB.`
-            : isBn
-              ? `WebP${sizeLabel} হিসেবে সার্ভারে আপলোড হয়েছে! ডাটাবেজে রাখতে Save করুন।`
-              : `Uploaded${sizeLabel} to server preview! Save to store in DB.`
+        isBn
+          ? 'ছবি WebP হিসেবে প্রসেস হয়েছে! ডাটাবেজে সংরক্ষণ করতে Save করুন।'
+          : 'Image compressed to WebP! Click Save to persist in DB.'
       );
     } catch (err: any) {
       showError(err?.message || 'Upload failed');
@@ -665,39 +718,65 @@ export default function AdminDashboard() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session?.access_token) {
-        throw new Error(isBn ? 'সেশন পাওয়া যায়নি, আবার লগইন করুন' : 'Session expired, please sign in again');
+
+      if (session?.access_token) {
+        try {
+          const formData = new FormData();
+          formData.append('file', file);
+          const res = await fetch('/api/upload-resource', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${session.access_token}` },
+            body: formData,
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.url) {
+            showSuccess(
+              data.storage === 'worker' || data.storage === 'r2'
+                ? isBn
+                  ? `"${data.fileName || file.name}" R2 (${storageInfo?.bucket || 'hacksekker'})-তে আপলোড হয়েছে! Save করুন।`
+                  : `Uploaded "${data.fileName || file.name}" to R2 (${storageInfo?.bucket || 'hacksekker'})! Save to store.`
+                : isBn
+                  ? `"${data.fileName || file.name}" স্টোরেজে আপলোড হয়েছে! Save করুন।`
+                  : `Uploaded "${data.fileName || file.name}" to storage! Save to store.`
+            );
+            return {
+              url: data.url,
+              fileName: data.fileName || file.name,
+              bytes: data.bytes,
+              storage: data.storage,
+            };
+          }
+        } catch {
+          // Standalone APK fallback handled below
+        }
       }
 
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const res = await fetch('/api/upload-resource', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        body: formData,
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data?.url) {
-        throw new Error(data?.error || 'Resource upload failed');
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await compressImageToWebpDataUrl(file, 1080, 0.8);
+        showSuccess(
+          isBn
+            ? `"${file.name}" অপটিমাইজ হয়ে যুক্ত হয়েছে! Save করুন।`
+            : `Image "${file.name}" attached! Click Save Resources.`
+        );
+        return { url: dataUrl, fileName: file.name, storage: 'inline-webp' };
       }
 
-      showSuccess(
-        data.storage === 'worker' || data.storage === 'r2'
-          ? isBn
-            ? `"${data.fileName || file.name}" R2 (${storageInfo?.bucket || 'hacksekker'})-তে আপলোড হয়েছে! Save করুন।`
-            : `Uploaded "${data.fileName || file.name}" to R2 (${storageInfo?.bucket || 'hacksekker'})! Save to store.`
-          : isBn
-            ? `"${data.fileName || file.name}" প্রিভিউ স্টোরেজে আপলোড হয়েছে! Save করুন।`
-            : `Uploaded "${data.fileName || file.name}" to storage! Save to store.`
+      if (file.size <= 600_000) {
+        const dataUrl = await readSmallFileAsDataUrl(file, 600_000);
+        showSuccess(
+          isBn
+            ? `"${file.name}" অ্যাটাচ হয়েছে! Save করুন।`
+            : `File "${file.name}" attached! Click Save Resources.`
+        );
+        return { url: dataUrl, fileName: file.name, bytes: file.size, storage: 'inline-file' };
+      }
+
+      showError(
+        isBn
+          ? '৬০০ KB-এর বড় ফাইল সরাসরি অ্যাটাচ করতে R2 সার্ভার প্রয়োজন অথবা Backup Link ব্যবহার করুন।'
+          : 'Files over 600 KB require R2 server upload or a Backup URL link.'
       );
-
-      return {
-        url: data.url,
-        fileName: data.fileName || file.name,
-        bytes: data.bytes,
-        storage: data.storage,
-      };
+      return null;
     } catch (err: any) {
       showError(err?.message || 'Resource upload failed');
       return null;
@@ -848,6 +927,7 @@ export default function AdminDashboard() {
     setPAppUrl('');
     setPAppLabel('');
     setPSetupGuide('');
+    setPResources([]);
     setShowThumbBackupUrl(false);
     setShowModalAppBackupUrl(false);
     setShowProd(true);
@@ -866,6 +946,7 @@ export default function AdminDashboard() {
     setPAppUrl(p.app_download_url || '');
     setPAppLabel(p.app_download_label || '');
     setPSetupGuide(p.setup_guide || '');
+    setPResources(normalizeProductResources(p.resources));
     setShowThumbBackupUrl(false);
     setShowModalAppBackupUrl(false);
     setShowProd(true);
@@ -941,7 +1022,7 @@ export default function AdminDashboard() {
       return;
     }
     if (pImg.trim() && !isSafeImageUrl(pImg)) {
-      showError('Image URL must start with https://, http://, or /api/media/');
+      showError('Image URL must start with https://, http://, /api/media/, or safe image data URL');
       return;
     }
     if (pAppUrl.trim() && !isSafeActionUrl(pAppUrl)) {
@@ -971,13 +1052,15 @@ export default function AdminDashboard() {
         Boolean(pMaintNote.trim()) ||
         Boolean(pAppUrl.trim()) ||
         Boolean(pAppLabel.trim()) ||
-        Boolean(pSetupGuide.trim())
+        Boolean(pSetupGuide.trim()) ||
+        pResources.length > 0
       ) {
         pl.is_maintenance = pMaint;
         pl.maintenance_note = pMaintNote.trim();
         pl.app_download_url = pAppUrl.trim();
         pl.app_download_label = pAppLabel.trim();
         pl.setup_guide = pSetupGuide;
+        pl.resources = pResources;
       }
       const supportsCategoryId =
         (editProd && 'category_id' in editProd) || (products[0] && 'category_id' in products[0]);
@@ -1838,23 +1921,66 @@ export default function AdminDashboard() {
       return;
     }
     if (brandLogo.trim() && !isSafeImageUrl(brandLogo)) {
-      showError('Logo URL must start with https://, http://, or /api/media/');
+      showError('Logo URL must start with https://, http://, /api/media/, or safe image data URL');
+      return;
+    }
+    if (launcherIconUrl.trim() && !isSafeImageUrl(launcherIconUrl)) {
+      showError('Launcher icon URL must start with https://, http://, /api/media/, or safe image data URL');
       return;
     }
     try {
-      const { error } = await supabase
+      let usingKeyValue = false;
+      const { error: coreRowErr } = await supabase
         .from('site_settings')
-        .upsert({ id: 1, site_name: brandName, site_logo_url: brandLogo.trim(), primary_color: brandColor });
-      if (error) {
-        await supabase.from('site_settings').upsert(
+        .upsert({ id: 1, site_name: brandName.trim(), site_logo_url: brandLogo.trim(), primary_color: brandColor });
+      if (coreRowErr) {
+        usingKeyValue = true;
+        const { error: kvErr } = await supabase.from('site_settings').upsert(
           [
-            { key: 'site_name', value: brandName },
-            { key: 'site_logo_url', value: brandLogo },
+            { key: 'site_name', value: brandName.trim() },
+            { key: 'site_logo_url', value: brandLogo.trim() },
             { key: 'primary_color', value: brandColor },
           ],
           { onConflict: 'key' }
         );
+        if (kvErr) throw kvErr;
       }
+
+      const cleanPhone = supportPhone.trim() || DEFAULT_SUPPORT_PHONE;
+      const cleanTutorial = payoutTutorial.trim();
+      const cleanIconStyle = launcherIconStyle || 'default';
+      const cleanIconUrl = launcherIconUrl.trim();
+
+      let extraColWarn = false;
+      if (usingKeyValue) {
+        await supabase.from('site_settings').upsert(
+          [
+            { key: 'support_phone', value: cleanPhone },
+            { key: 'payout_tutorial', value: cleanTutorial },
+            { key: 'launcher_icon_style', value: cleanIconStyle },
+            { key: 'launcher_icon_url', value: cleanIconUrl },
+          ],
+          { onConflict: 'key' }
+        );
+      } else {
+        const { error: extErr } = await supabase
+          .from('site_settings')
+          .update({
+            support_phone: cleanPhone,
+            payout_tutorial: cleanTutorial,
+            launcher_icon_style: cleanIconStyle,
+            launcher_icon_url: cleanIconUrl,
+          } as any)
+          .eq('id', 1);
+        if (extErr) {
+          extraColWarn = true;
+        }
+      }
+
+      try {
+        window.AndroidBridge?.setLauncherIconStyle?.(cleanIconStyle);
+      } catch {}
+
       const r = document.documentElement;
       r.style.setProperty('--accent', brandColor);
       const hex = brandColor.replace('#', '');
@@ -1867,10 +1993,256 @@ export default function AdminDashboard() {
         const lum = (0.299 * rv + 0.587 * gv + 0.114 * bv) / 255;
         r.style.setProperty('--btn-accent-fg', lum > 0.65 ? '#0A0B0E' : '#ffffff');
       }
-      showSuccess(isBn ? 'ব্র্যান্ডিং সেভ হয়েছে' : 'Branding saved');
+
+      if (extraColWarn) {
+        showSuccess(
+          isBn
+            ? 'মূল ব্র্যান্ডিং সেভ হয়েছে! সাপোর্ট নম্বর, টিউটোরিয়াল ও লঞ্চার আইকনের জন্য SQL migration চালান।'
+            : 'Core branding saved! Run SQL migration for support_phone, payout_tutorial & launcher_icon columns.'
+        );
+      } else {
+        showSuccess(isBn ? 'ব্র্যান্ডিং ও সেটিংস সেভ হয়েছে' : 'Branding & settings saved');
+      }
       await fetchSiteSettings();
     } catch (err: any) {
       showError(err.message);
+    }
+  };
+
+  const saveOtaUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedUrl = otaApkUrl.trim();
+    const parsedCode = Number.parseInt(otaVersionCode.trim(), 10) || 0;
+    const parsedMinCode = Number.parseInt(otaMinVersionCode.trim(), 10) || 0;
+    if (trimmedUrl && !trimmedUrl.startsWith('https://')) {
+      showError(isBn ? 'APK ডাউনলোড লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে' : 'APK URL must start with https://');
+      return;
+    }
+    if (trimmedUrl && parsedCode <= 0) {
+      showError(isBn ? 'সঠিক Version Code দিন (যেমন: 15)' : 'Enter a valid numeric Version Code (e.g. 15)');
+      return;
+    }
+    setSavingOta(true);
+    try {
+      const hasAnyPolicy = Boolean(
+        trimmedUrl || parsedCode > 0 || parsedMinCode > 0 || otaForceUpdate || otaChangelog.trim()
+      );
+      const payload = hasAnyPolicy
+        ? JSON.stringify({
+            versionCode: parsedCode,
+            minVersionCode: parsedMinCode,
+            versionName: otaVersionName.trim() || (parsedCode > 0 ? `1.0.${parsedCode}` : ''),
+            apkUrl: trimmedUrl,
+            changelog: otaChangelog.trim(),
+            forceUpdate: otaForceUpdate,
+          })
+        : '';
+
+      const { error: kvErr } = await supabase
+        .from('site_settings')
+        .upsert([{ key: 'app_update_config', value: payload }], { onConflict: 'key' });
+
+      if (kvErr) {
+        const { error: rowErr } = await supabase
+          .from('site_settings')
+          .update({ app_update_config: payload || null } as any)
+          .eq('id', 1);
+        if (rowErr) {
+          throw new Error(
+            isBn
+              ? 'Supabase site_settings টেবিলে app_update_config কলাম নেই। SQL Editor-এ চালান: ALTER TABLE public.site_settings ADD COLUMN IF NOT EXISTS app_update_config TEXT;'
+              : 'Missing column app_update_config in site_settings. Run in Supabase SQL: ALTER TABLE public.site_settings ADD COLUMN IF NOT EXISTS app_update_config TEXT;'
+          );
+        }
+      }
+
+      try {
+        window.AndroidBridge?.syncRemoteUpdateConfig?.(
+          parsedCode,
+          otaVersionName.trim() || (parsedCode > 0 ? `1.0.${parsedCode}` : ''),
+          trimmedUrl,
+          otaChangelog.trim(),
+          otaForceUpdate,
+          parsedMinCode
+        );
+      } catch {}
+
+      showSuccess(
+        hasAnyPolicy
+          ? otaForceUpdate
+            ? isBn
+              ? 'বাধ্যতামূলক (Non-Skippable) আপডেট পলিসি সেভ হয়েছে'
+              : 'Non-Skippable (Force Update) policy published'
+            : isBn
+              ? 'অপশনাল (Skippable) আপডেট পলিসি সেভ হয়েছে'
+              : 'Skippable OTA update policy published'
+          : isBn
+            ? 'কাস্টম OTA পলিসি রিসেট হয়েছে (ডিফল্ট GitHub Release সক্রিয়)'
+            : 'OTA override reset (using default GitHub Release)'
+      );
+      await fetchSiteSettings();
+    } catch (err: any) {
+      showError(err?.message || 'Failed to save OTA update');
+    } finally {
+      setSavingOta(false);
+    }
+  };
+
+  interface PendingManualTopupEntry {
+    id: string;
+    source: 'topup_session' | 'stock_request';
+    userId: string;
+    userEmail: string;
+    amount: number;
+    method: string;
+    senderNumber: string;
+    trxId: string;
+    note: string;
+    screenshotUrl: string;
+    refCode: string;
+    createdAt: string;
+  }
+
+  const pendingManualTopups = useMemo<PendingManualTopupEntry[]>(() => {
+    const items: PendingManualTopupEntry[] = [];
+
+    topupSessions.forEach((sess) => {
+      const norm = normalizeTopupStatus(sess.status);
+      const isManual =
+        sess.info_type === 'manual' ||
+        String(sess.merchant_order_id || '').toUpperCase().startsWith('MAN-');
+      if (isManual && norm === 'pending') {
+        items.push({
+          id: sess.id,
+          source: 'topup_session',
+          userId: sess.user_id,
+          userEmail: sess.user_email || sess.user_id.slice(0, 8),
+          amount: Number(sess.amount || 0),
+          method: sess.mfs_type || 'Manual',
+          senderNumber: sess.sender_number || '',
+          trxId: sess.txn_id || '',
+          note: sess.vt_session_id || '',
+          screenshotUrl: sess.screenshot_url || '',
+          refCode: sess.merchant_order_id || sess.id.slice(-8).toUpperCase(),
+          createdAt: sess.created_at,
+        });
+      }
+    });
+
+    requests.forEach((req) => {
+      if (req.stat === 'pending' && req.product_name.startsWith('[MANUAL TOPUP]')) {
+        let parsed: Record<string, any> = {};
+        try {
+          parsed = req.note ? JSON.parse(req.note) : {};
+        } catch {
+          parsed = { note: req.note || '' };
+        }
+        const amtMatch = req.product_name.match(/৳\s*([\d.]+)/);
+        items.push({
+          id: req.id,
+          source: 'stock_request',
+          userId: req.user_id,
+          userEmail: req.users?.email || req.user_id.slice(0, 8),
+          amount: Number(parsed.amount || (amtMatch ? amtMatch[1] : 0)),
+          method: String(parsed.method || 'Manual'),
+          senderNumber: String(parsed.senderNumber || ''),
+          trxId: String(parsed.trxId || ''),
+          note: String(parsed.note || ''),
+          screenshotUrl: String(parsed.screenshotUrl || ''),
+          refCode: String(parsed.ref || req.id.slice(-8).toUpperCase()),
+          createdAt: req.created_at,
+        });
+      }
+    });
+
+    return items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [topupSessions, requests]);
+
+  const approveManualTopup = async (entry: PendingManualTopupEntry) => {
+    if (processingManualId) return;
+    if (!entry.amount || entry.amount <= 0) {
+      showError(isBn ? 'সঠিক টাকার পরিমাণ পাওয়া যায়নি' : 'Invalid topup amount');
+      return;
+    }
+    setProcessingManualId(entry.id);
+    try {
+      const { data: userRow, error: userFetchErr } = await supabase
+        .from('users')
+        .select('id, balance')
+        .eq('id', entry.userId)
+        .single();
+      if (userFetchErr || !userRow) {
+        throw new Error(isBn ? 'ইউজারের অ্যাকাউন্ট খুঁজে পাওয়া যায়নি' : 'User wallet row not found');
+      }
+
+      const nextBalance = Number(userRow.balance || 0) + Number(entry.amount);
+      const { error: balErr } = await supabase
+        .from('users')
+        .update({ balance: nextBalance })
+        .eq('id', entry.userId);
+      if (balErr) throw balErr;
+
+      await supabase.from('transactions').insert([
+        {
+          user_id: entry.userId,
+          type: 'topup',
+          amount: Number(entry.amount),
+          balance_after: nextBalance,
+          ref_id: entry.refCode,
+          note: `Manual Topup Approved (${entry.method}${entry.trxId ? ` · ${entry.trxId}` : ''})`,
+        },
+      ]);
+
+      if (entry.source === 'topup_session') {
+        const { error: sessUpErr } = await supabase
+          .from('topup_sessions')
+          .update({ status: 'completed', completed_at: new Date().toISOString() })
+          .eq('id', entry.id);
+        if (sessUpErr) throw sessUpErr;
+      } else {
+        const { error: reqUpErr } = await supabase
+          .from('stock_requests')
+          .update({ stat: 'done', updated_at: new Date().toISOString() })
+          .eq('id', entry.id);
+        if (reqUpErr) throw reqUpErr;
+      }
+
+      showSuccess(
+        isBn
+          ? `৳${entry.amount.toLocaleString()} অনুমোদিত হয়ে ইউজারের ওয়ালেটে যোগ হয়েছে`
+          : `Approved! Credited ৳${entry.amount.toLocaleString()} to user wallet.`
+      );
+      setReload((r) => r + 1);
+    } catch (err: any) {
+      showError(formatDbError(err, 'Failed to approve manual payment'));
+    } finally {
+      setProcessingManualId(null);
+    }
+  };
+
+  const rejectManualTopup = async (entry: PendingManualTopupEntry) => {
+    if (processingManualId) return;
+    setProcessingManualId(entry.id);
+    try {
+      if (entry.source === 'topup_session') {
+        const { error } = await supabase
+          .from('topup_sessions')
+          .update({ status: 'failed', completed_at: new Date().toISOString() })
+          .eq('id', entry.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from('stock_requests')
+          .update({ stat: 'done', updated_at: new Date().toISOString() })
+          .eq('id', entry.id);
+        if (error) throw error;
+      }
+      showSuccess(isBn ? 'ম্যানুয়াল পেমেন্ট বাতিল করা হয়েছে' : 'Manual payment declined');
+      setReload((r) => r + 1);
+    } catch (err: any) {
+      showError(formatDbError(err, 'Failed to decline manual payment'));
+    } finally {
+      setProcessingManualId(null);
     }
   };
 
@@ -3677,15 +4049,155 @@ export default function AdminDashboard() {
 
               {/* ── ADD FUND & TRANSACTIONS LEDGER ── */}
               {activeTab === 'transactions' && (
-                <FundHistoryLedger
-                  isAdmin
-                  isBn={isBn}
-                  topupSessions={topupSessions}
-                  transactions={walletTransactions}
-                  loading={loading}
-                  initialSearch={ledgerSearch}
-                  onRefresh={() => setReload((r) => r + 1)}
-                />
+                <div className="flex flex-col gap-5">
+                  {/* Pending Manual & Screenshot Topup Review Queue */}
+                  {pendingManualTopups.length > 0 && (
+                    <div
+                      className="rounded-xl p-4 flex flex-col gap-3"
+                      style={{
+                        background: 'rgba(245, 158, 11, 0.06)',
+                        border: '1px solid rgba(245, 158, 11, 0.28)',
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Camera size={16} color="#f59e0b" />
+                          <div>
+                            <div className="text-xs sm:text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                              {isBn
+                                ? `ম্যানুয়াল / স্ক্রিনশট রিচার্জ অপেক্ষমাণ (${pendingManualTopups.length})`
+                                : `Pending Manual / Screenshot Payments (${pendingManualTopups.length})`}
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-mute)' }}>
+                              {isBn
+                                ? 'স্ক্রিনশট বা TrxID যাচাই করে Approve চাপলে সাথে সাথে ব্যালেন্স যোগ হবে।'
+                                : 'Inspect screenshot or TrxID and click Approve to credit user balance immediately.'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {pendingManualTopups.map((item) => (
+                          <div
+                            key={`${item.source}-${item.id}`}
+                            className="p-3.5 rounded-xl flex flex-col gap-2.5"
+                            style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-base font-bold" style={{ color: 'var(--accent)' }}>
+                                    ৳{item.amount.toLocaleString()}
+                                  </span>
+                                  <span className="badge badge-dim">{item.method}</span>
+                                </div>
+                                <div className="text-xs font-medium truncate mt-0.5" style={{ color: 'var(--text)' }}>
+                                  {item.userEmail}
+                                </div>
+                                <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-mute)' }}>
+                                  {item.refCode} · {new Date(item.createdAt).toLocaleString()}
+                                </div>
+                              </div>
+
+                              {item.screenshotUrl && isSafeImageUrl(item.screenshotUrl) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setScreenshotPreview({
+                                      url: item.screenshotUrl,
+                                      title: `${item.method} ৳${item.amount} · ${item.userEmail}`,
+                                    })
+                                  }
+                                  className="relative rounded-lg overflow-hidden border p-0 cursor-pointer shrink-0 bg-black"
+                                  style={{ borderColor: 'var(--line)', width: 64, height: 64 }}
+                                  title={isBn ? 'স্ক্রিনশট বড় করে দেখুন' : 'View full screenshot'}
+                                >
+                                  <img
+                                    src={item.screenshotUrl}
+                                    alt="Payment screenshot"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span
+                                    className="absolute bottom-0.5 right-0.5 p-0.5 rounded"
+                                    style={{ background: 'rgba(0,0,0,0.75)', color: '#fff' }}
+                                  >
+                                    <ZoomIn size={10} />
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div
+                              className="text-[11px] p-2 rounded-lg flex flex-col gap-1 font-mono"
+                              style={{ background: 'var(--bg-2)', color: 'var(--text-dim)' }}
+                            >
+                              {item.senderNumber && (
+                                <div>
+                                  <span style={{ color: 'var(--text-mute)' }}>Sender: </span>
+                                  {item.senderNumber}
+                                </div>
+                              )}
+                              {item.trxId && (
+                                <div className="break-all">
+                                  <span style={{ color: 'var(--text-mute)' }}>TrxID: </span>
+                                  {item.trxId}
+                                </div>
+                              )}
+                              {item.note && (
+                                <div style={{ fontFamily: 'var(--font-sans)' }}>
+                                  <span style={{ color: 'var(--text-mute)' }}>Note: </span>
+                                  {item.note}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                disabled={processingManualId === item.id}
+                                onClick={() => approveManualTopup(item)}
+                                className="btn-accent flex-1 text-xs min-h-[36px]"
+                              >
+                                <CheckCircle size={13} />
+                                {processingManualId === item.id
+                                  ? isBn
+                                    ? 'প্রসেস হচ্ছে...'
+                                    : 'Processing...'
+                                  : isBn
+                                    ? 'অনুমোদন ও ব্যালেন্স দিন'
+                                    : 'Approve & Credit'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={processingManualId === item.id}
+                                onClick={() => rejectManualTopup(item)}
+                                className="px-3 min-h-[36px] rounded-xl text-xs font-medium cursor-pointer"
+                                style={{
+                                  background: 'rgba(239,68,68,0.1)',
+                                  border: '1px solid rgba(239,68,68,0.28)',
+                                  color: '#ef4444',
+                                }}
+                              >
+                                {isBn ? 'বাতিল' : 'Decline'}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <FundHistoryLedger
+                    isAdmin
+                    isBn={isBn}
+                    topupSessions={topupSessions}
+                    transactions={walletTransactions}
+                    loading={loading}
+                    initialSearch={ledgerSearch}
+                    onRefresh={() => setReload((r) => r + 1)}
+                  />
+                </div>
               )}
 
               {/* ── STOCK REQUESTS ── */}
@@ -4336,7 +4848,7 @@ export default function AdminDashboard() {
                     style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
                   >
                     <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      {isBn ? 'ব্র্যান্ড কনফিগারেশন' : 'Site Branding'}
+                      {isBn ? 'ব্র্যান্ড, সাপোর্ট ও পেআউট সেটিংস' : 'Site Branding, Support & Payout Tutorial'}
                     </div>
                     <Field label={isBn ? 'সাইটের নাম' : 'Site Name'}>
                       <input
@@ -4432,9 +4944,165 @@ export default function AdminDashboard() {
                         ))}
                       </div>
                     </Field>
+
+                    {/* Support Phone (syncs Call + WhatsApp + Telegram across Home & Payout Tutorial) */}
+                    <Field label={isBn ? 'সাপোর্ট ও পেমেন্ট নম্বর (কল + WhatsApp + Telegram)' : 'Support & Payment Number (Call + WhatsApp + Telegram)'}>
+                      <div className="flex items-center gap-2">
+                        <div
+                          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                          style={{ background: 'var(--accent-s)', border: '1px solid var(--accent-g)', color: 'var(--accent)' }}
+                        >
+                          <Phone size={15} />
+                        </div>
+                        <input
+                          style={{ ...inputStyle, flex: 1 }}
+                          type="tel"
+                          placeholder={DEFAULT_SUPPORT_PHONE}
+                          value={supportPhone}
+                          onChange={(e) => setSupportPhone(e.target.value)}
+                        />
+                      </div>
+                      {(() => {
+                        const links = buildSupportContactLinks(supportPhone);
+                        return (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] mt-1 font-mono" style={{ color: 'var(--text-mute)' }}>
+                            <span>WA: {links.whatsappUrl.replace('https://', '')}</span>
+                            <span>·</span>
+                            <span>TG: {links.telegramUrl.replace('https://', '')}</span>
+                          </div>
+                        );
+                      })()}
+                    </Field>
+
+                    {/* Custom Payout Page Tutorial */}
+                    <Field label={isBn ? 'পেআউট / অ্যাড ফান্ড টিউটোরিয়াল (ঐচ্ছিক কাস্টম টেক্সট)' : 'Payout / Add Fund Tutorial Text (Optional Override)'}>
+                      <textarea
+                        style={{ ...textareaStyle, minHeight: 88 }}
+                        placeholder={
+                          isBn
+                            ? 'খালি রাখলে বাংলা-ইংরেজি অটো গাইড দেখাবে। পেমেন্ট করার নিয়ম ও নম্বর এখানে লিখতে পারেন...'
+                            : 'Leave blank to use default bilingual guide, or enter custom manual payment & Send Money instructions...'
+                        }
+                        value={payoutTutorial}
+                        onChange={(e) => setPayoutTutorial(e.target.value)}
+                      />
+                    </Field>
+
+                    {/* Database-Controlled App Launcher Icon */}
+                    <div
+                      className="p-3.5 rounded-xl flex flex-col gap-3"
+                      style={{ background: 'var(--input-bg)', border: '1px solid var(--line)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                            {isBn ? 'অ্যাপ লঞ্চার আইকন কন্ট্রোল (Database)' : 'App Launcher Icon Controller (Database)'}
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-mute)' }}>
+                            {isBn
+                              ? 'প্রিসেট থিম সাথে সাথে অ্যাপ আইকন বদলাবে; কাস্টম ছবি পরের APK বিল্ডে যুক্ত হবে।'
+                              : 'Presets switch the Android launcher icon immediately; custom image builds into the next APK release.'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                        {[
+                          { id: 'default', label: 'Emerald', bg: '#080808', fg: '#10b981' },
+                          { id: 'gold', label: 'Lux Gold', bg: '#161209', fg: '#f59e0b' },
+                          { id: 'cyber', label: 'Cyber', bg: '#050d1a', fg: '#06b6d4' },
+                          { id: 'crimson', label: 'Crimson', bg: '#19080c', fg: '#ef4444' },
+                          { id: 'royal', label: 'Royal', bg: '#0e0b24', fg: '#8b5cf6' },
+                          { id: 'obsidian', label: 'Obsidian', bg: '#18181b', fg: '#e4e4e7' },
+                        ].map((preset) => {
+                          const active = launcherIconStyle === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setLauncherIconStyle(preset.id)}
+                              className="p-2 rounded-xl flex flex-col items-center gap-1.5 cursor-pointer transition-all"
+                              style={{
+                                background: active ? 'var(--accent-s)' : 'var(--bg-1)',
+                                border: active ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                              }}
+                            >
+                              <span
+                                className="w-8 h-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold shadow-inner"
+                                style={{ background: preset.bg, color: preset.fg, border: `1px solid ${preset.fg}44` }}
+                              >
+                                PB
+                              </span>
+                              <span className="text-[10px] font-medium truncate w-full text-center" style={{ color: active ? 'var(--accent)' : 'var(--text-dim)' }}>
+                                {preset.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-col gap-2 pt-1">
+                        <label className="text-[11px] font-medium" style={{ color: 'var(--text-mute)' }}>
+                          {isBn ? 'কাস্টম লঞ্চার আইকন ইমেজ (Workflow Build-এর জন্য)' : 'Custom Launcher Icon Image (Synced to Next APK Build)'}
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {launcherIconUrl && isSafeImageUrl(launcherIconUrl) && (
+                            <img
+                              src={launcherIconUrl}
+                              alt="Launcher Icon Preview"
+                              className="w-10 h-10 rounded-xl object-cover shrink-0 border"
+                              style={{ borderColor: 'var(--line)' }}
+                            />
+                          )}
+                          <label
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                            style={{
+                              background: 'var(--accent-s)',
+                              border: '1px solid var(--accent-g)',
+                              color: 'var(--accent)',
+                            }}
+                          >
+                            <Upload size={12} />
+                            <span>
+                              {uploadingLauncherIcon
+                                ? (isBn ? 'আপলোড হচ্ছে...' : 'Uploading...')
+                                : (isBn ? 'আইকন ছবি আপলোড' : 'Upload Icon PNG/WebP')}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              disabled={uploadingLauncherIcon}
+                              onChange={(e) => {
+                                handleImageUpload(e.target.files?.[0], 'launcher_icon');
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {launcherIconUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setLauncherIconUrl('')}
+                              className="min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs cursor-pointer"
+                              style={{ background: 'var(--glass)', border: '1px solid var(--line-2)', color: 'var(--text-mute)' }}
+                            >
+                              {isBn ? 'রিসেট' : 'Reset'}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          style={inputStyle}
+                          type="text"
+                          placeholder="https://... (optional custom 512x512 icon URL)"
+                          value={launcherIconUrl}
+                          onChange={(e) => setLauncherIconUrl(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
                     <div className="pt-2">
                       <button type="submit" className="btn-accent w-full sm:w-auto text-xs py-2.5 px-5">
-                        <Save size={14} /> {isBn ? 'সেভ করুন' : 'Save Branding'}
+                        <Save size={14} /> {isBn ? 'সব সেটিংস সেভ করুন' : 'Save Branding & Settings'}
                       </button>
                     </div>
                   </form>
@@ -4478,7 +5146,217 @@ export default function AdminDashboard() {
                         Buy Now
                       </span>
                     </div>
+
+                    <div
+                      className="p-3.5 rounded-xl flex items-center justify-between gap-3"
+                      style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                          {isBn ? 'অ্যাপ আইকন প্রিভিউ' : 'App Icon Preview'}
+                        </div>
+                        <div className="text-[11px] font-mono mt-0.5 capitalize" style={{ color: 'var(--text-mute)' }}>
+                          {launcherIconUrl ? 'Custom Image Icon' : `Preset: ${launcherIconStyle}`}
+                        </div>
+                      </div>
+                      {launcherIconUrl && isSafeImageUrl(launcherIconUrl) ? (
+                        <img
+                          src={launcherIconUrl}
+                          alt="Icon"
+                          className="w-12 h-12 rounded-2xl object-cover border shrink-0"
+                          style={{ borderColor: 'var(--line)' }}
+                        />
+                      ) : (
+                        <div
+                          className="w-12 h-12 rounded-2xl flex items-center justify-center font-mono font-bold text-sm shrink-0 border"
+                          style={{
+                            background:
+                              launcherIconStyle === 'gold'
+                                ? '#161209'
+                                : launcherIconStyle === 'cyber'
+                                  ? '#050d1a'
+                                  : launcherIconStyle === 'crimson'
+                                    ? '#19080c'
+                                    : launcherIconStyle === 'royal'
+                                      ? '#0e0b24'
+                                      : launcherIconStyle === 'obsidian'
+                                        ? '#18181b'
+                                        : '#080808',
+                            color:
+                              launcherIconStyle === 'gold'
+                                ? '#f59e0b'
+                                : launcherIconStyle === 'cyber'
+                                  ? '#06b6d4'
+                                  : launcherIconStyle === 'crimson'
+                                    ? '#ef4444'
+                                    : launcherIconStyle === 'royal'
+                                      ? '#8b5cf6'
+                                      : launcherIconStyle === 'obsidian'
+                                        ? '#e4e4e7'
+                                        : '#10b981',
+                            borderColor: 'var(--line-2)',
+                          }}
+                        >
+                          PB
+                        </div>
+                      )}
+                    </div>
                   </div>
+
+                  {/* App In-App OTA Update Manager */}
+                  <form
+                    onSubmit={saveOtaUpdate}
+                    className="lg:col-span-12 p-4 sm:p-5 rounded-xl flex flex-col gap-4"
+                    style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Smartphone size={16} color="var(--accent)" />
+                        <div>
+                          <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                            {isBn ? 'অ্যাপ ইন-অ্যাপ আপডেট কন্ট্রোল (Skippable / Non-Skippable)' : 'In-App Android OTA Update Policy'}
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-mute)' }}>
+                            {isBn
+                              ? 'নতুন রিলিজ এলে এখান থেকেই ঠিক করুন ইউজার আপডেট স্কিপ করতে পারবে কিনা (GitHub Release সহ কাজ করে)।'
+                              : 'Control whether app releases require a mandatory (Non-Skippable) update or allow Skip/Later.'}
+                          </div>
+                        </div>
+                      </div>
+                      {window.AndroidBridge?.getAppVersionName?.() && (
+                        <span className="badge badge-dim font-mono">
+                          Installed: v{window.AndroidBridge.getAppVersionName()} (#{window.AndroidBridge.getAppVersionCode?.() || 1})
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Update Type Selector: Skippable vs Non-Skippable */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setOtaForceUpdate(false)}
+                        className="p-3.5 rounded-xl text-left flex items-start gap-3 cursor-pointer"
+                        style={{
+                          background: !otaForceUpdate ? 'var(--accent-s)' : 'var(--input-bg)',
+                          border: !otaForceUpdate ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                        }}
+                      >
+                        <Unlock size={18} className="shrink-0 mt-0.5" style={{ color: !otaForceUpdate ? 'var(--accent)' : 'var(--text-mute)' }} />
+                        <div>
+                          <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                            {isBn ? 'স্কিপেবল আপডেট (Skippable)' : 'Skippable Update (Optional)'}
+                          </div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-mute)' }}>
+                            {isBn
+                              ? 'ইউজার Update অথবা Later / Skip চাপতে পারবে।'
+                              : 'Users can tap Update Now or dismiss with Later.'}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setOtaForceUpdate(true)}
+                        className="p-3.5 rounded-xl text-left flex items-start gap-3 cursor-pointer"
+                        style={{
+                          background: otaForceUpdate ? 'rgba(239,68,68,0.1)' : 'var(--input-bg)',
+                          border: otaForceUpdate ? '1.5px solid #ef4444' : '1px solid var(--line)',
+                        }}
+                      >
+                        <Lock size={18} className="shrink-0 mt-0.5" style={{ color: otaForceUpdate ? '#ef4444' : 'var(--text-mute)' }} />
+                        <div>
+                          <div className="text-xs font-semibold" style={{ color: otaForceUpdate ? '#f87171' : 'var(--text)' }}>
+                            {isBn ? 'নন-স্কিপেবল আপডেট (বাধ্যতামূলক)' : 'Non-Skippable Update (Force Update)'}
+                          </div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-mute)' }}>
+                            {isBn
+                              ? 'নতুন রিলিজ ছাড়লে আপডেট না করা পর্যন্ত অ্যাপ ব্যবহার করা যাবে না।'
+                              : 'Blocks Back button & dismissal until user installs the latest release.'}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <Field label={isBn ? 'সর্বনিম্ন বাধ্যতামূলক Version Code' : 'Min Required Version Code'}>
+                        <input
+                          style={inputStyle}
+                          type="number"
+                          min={0}
+                          placeholder="e.g. 20 (optional)"
+                          value={otaMinVersionCode}
+                          onChange={(e) => setOtaMinVersionCode(e.target.value)}
+                        />
+                      </Field>
+                      <Field label={isBn ? 'কাস্টম Version Code (ঐচ্ছিক)' : 'Custom Override Code (Opt.)'}>
+                        <input
+                          style={inputStyle}
+                          type="number"
+                          min={1}
+                          placeholder="e.g. 25"
+                          value={otaVersionCode}
+                          onChange={(e) => setOtaVersionCode(e.target.value)}
+                        />
+                      </Field>
+                      <Field label={isBn ? 'Version Name' : 'Version Name'}>
+                        <input
+                          style={inputStyle}
+                          type="text"
+                          placeholder="e.g. 1.0.25"
+                          value={otaVersionName}
+                          onChange={(e) => setOtaVersionName(e.target.value)}
+                        />
+                      </Field>
+                      <Field label={isBn ? 'দ্রুত CDN APK লিংক (ঐচ্ছিক)' : 'Custom CDN APK URL (Optional)'}>
+                        <input
+                          style={inputStyle}
+                          type="url"
+                          placeholder="https://.../release.apk"
+                          value={otaApkUrl}
+                          onChange={(e) => setOtaApkUrl(e.target.value)}
+                        />
+                      </Field>
+                    </div>
+
+                    <Field label={isBn ? 'আপডেট নোট (Changelog)' : 'Release Notes / Changelog'}>
+                      <input
+                        style={inputStyle}
+                        type="text"
+                        placeholder={isBn ? 'নতুন কী কী যুক্ত হলো...' : 'What changed in this release…'}
+                        value={otaChangelog}
+                        onChange={(e) => setOtaChangelog(e.target.value)}
+                      />
+                    </Field>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <span className="text-[11px]" style={{ color: 'var(--text-mute)' }}>
+                        {isBn
+                          ? 'টিপস: CDN লিংক খালি রেখেও শুধু Non-Skippable সেভ করলে GitHub-এর নতুন রিলিজেই বাধ্যতামূলক আপডেট চালু হবে।'
+                          : 'Tip: Leave Custom APK URL blank to apply Skippable/Non-Skippable policy automatically to your GitHub releases.'}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {(otaApkUrl || otaVersionCode || otaMinVersionCode || otaForceUpdate) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOtaApkUrl('');
+                              setOtaVersionCode('');
+                              setOtaMinVersionCode('');
+                              setOtaVersionName('');
+                              setOtaChangelog('');
+                              setOtaForceUpdate(false);
+                            }}
+                            className="btn-ghost text-xs py-2 px-3"
+                          >
+                            {isBn ? 'রিসেট' : 'Reset'}
+                          </button>
+                        )}
+                        <button type="submit" disabled={savingOta} className="btn-accent text-xs py-2.5 px-5">
+                          <Save size={14} /> {savingOta ? (isBn ? 'সেভ হচ্ছে…' : 'Saving…') : (isBn ? 'আপডেট পলিসি সেভ করুন' : 'Save Update Policy')}
+                        </button>
+                      </div>
+                    </div>
+                  </form>
                 </div>
               )}
             </>
@@ -4716,7 +5594,7 @@ export default function AdminDashboard() {
                   aria-label="App download label"
                 />
               </Field>
-              <Field label={isBn ? 'সেটআপ গাইড (App & Setup ট্যাবে দেখাবে)' : 'Setup Guide (shown in App & Setup tab)'}>
+              <Field label={isBn ? 'সেটআপ গাইড (Description -> Tutorial ট্যাবে দেখাবে)' : 'Setup Guide (shown in Tutorial & Setup tab)'}>
                 <textarea
                   style={{ ...textareaStyle, minHeight: 84 }}
                   value={pSetupGuide}
@@ -4724,6 +5602,27 @@ export default function AdminDashboard() {
                   aria-label="Setup guide"
                 />
               </Field>
+              {editProd && (
+                <div className="flex items-center justify-between gap-2 pt-1 text-[11px]" style={{ color: 'var(--text-mute)' }}>
+                  <span>
+                    {isBn
+                      ? `যুক্ত রিসোর্স/টিউটোরিয়াল: ${pResources.length}টি`
+                      : `Attached Resources / Tutorial Steps: ${pResources.length}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProd(false);
+                      navigate(`/admin/catalog/product/${editProd.id}`);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold bg-transparent border-0 p-0 cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <BookOpen size={12} />
+                    {isBn ? 'রিসোর্স ও টিউটোরিয়াল এডিটর খুলুন' : 'Open Resource & Tutorial Builder'}
+                  </button>
+                </div>
+              )}
             </div>
             <div
               className="p-3 rounded-xl flex flex-col gap-2.5"
@@ -5388,6 +6287,45 @@ export default function AdminDashboard() {
             </div>
           </div>
         </Modal>
+      )}
+      {/* ── Manual Payment Screenshot Lightbox Modal ── */}
+      {screenshotPreview && (
+        <div
+          className="modal-overlay"
+          onClick={() => setScreenshotPreview(null)}
+          style={{ zIndex: 90 }}
+        >
+          <div
+            className="modal-box"
+            style={{ maxWidth: 640 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-center justify-between px-4 py-3"
+              style={{ borderBottom: '1px solid var(--line)' }}
+            >
+              <span className="text-xs sm:text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                {screenshotPreview.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => setScreenshotPreview(null)}
+                aria-label="Close screenshot"
+                className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                style={{ background: 'var(--glass)', border: '1px solid var(--line-2)', color: 'var(--text-mute)' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="p-3 bg-black flex items-center justify-center">
+              <img
+                src={screenshotPreview.url}
+                alt={screenshotPreview.title}
+                className="max-w-full max-h-[75vh] object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
