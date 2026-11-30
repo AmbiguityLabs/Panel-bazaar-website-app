@@ -4,16 +4,25 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.method.ScrollingMovementMethod
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -335,6 +344,44 @@ object AppUpdater {
         return Regex("(\\d+)").findAll(cleaned).lastOrNull()?.groupValues?.get(1)?.toIntOrNull() ?: 0
     }
 
+    private fun dp(context: Context, value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).toInt()
+
+    private fun wrapInDialogCard(activity: Activity, cardContent: LinearLayout): FrameLayout {
+        cardContent.setBackgroundResource(R.drawable.bg_native_card)
+        val p = dp(activity, 22)
+        cardContent.setPadding(p, p, p, p)
+        return FrameLayout(activity).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 16))
+            addView(
+                cardContent,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+    }
+
+    private fun showStyledDialog(
+        activity: Activity,
+        rootView: View,
+        cancelable: Boolean
+    ): AlertDialog {
+        val dialog = AlertDialog.Builder(activity)
+            .setView(rootView)
+            .setCancelable(cancelable)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.show()
+        return dialog
+    }
+
     private fun promptInstall(activity: Activity, info: UpdateInfo) {
         try {
             currentPromptDialog?.dismiss()
@@ -343,36 +390,179 @@ object AppUpdater {
         val isForce = isEffectiveForceUpdate(info)
         currentPromptWasForce = isForce
 
-        val message = buildString {
-            if (isForce) {
-                append("A required update (v${info.versionName}) is available. Please update now to continue using the app — your login and wallet data stay safe.")
-            } else {
-                append("New version v${info.versionName} is ready to install right inside the app without losing your login or data.")
-            }
-            if (info.changelog.isNotEmpty()) {
-                append("\n\n")
-                append(info.changelog)
-            }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
         }
 
-        val builder = AlertDialog.Builder(activity)
-            .setTitle(if (isForce) "Update Required (v${info.versionName})" else "Update Available (v${info.versionName})")
-            .setMessage(message)
-            .setPositiveButton("Update Now") { _, _ ->
+        // Top Icon + Header
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconFrame = FrameLayout(activity).apply {
+            setBackgroundResource(if (isForce) R.drawable.bg_native_badge_warn else R.drawable.bg_native_badge_emerald)
+            val size = dp(activity, 46)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(activity, 14)
+            }
+            addView(
+                ImageView(activity).apply {
+                    setImageResource(if (isForce) R.drawable.ic_warning_circle else R.drawable.ic_update_download)
+                    val iconSize = dp(activity, 22)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                }
+            )
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val policyLabel = TextView(activity).apply {
+            text = if (isForce) "REQUIRED SECURITY & FEATURE UPDATE" else "NEW APP VERSION AVAILABLE"
+            setTextColor(Color.parseColor(if (isForce) "#F59E0B" else "#10B981"))
+            textSize = 10.5f
+            setTypeface(typeface, Typeface.BOLD)
+            letterSpacing = 0.06f
+        }
+        val titleTv = TextView(activity).apply {
+            text = if (isForce) "Update Required" else "Update Ready to Install"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(activity, 2), 0, 0)
+        }
+        titleCol.addView(policyLabel)
+        titleCol.addView(titleTv)
+        headerRow.addView(iconFrame)
+        headerRow.addView(titleCol)
+        card.addView(headerRow)
+
+        // Version Diff Strip
+        val versionStrip = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_native_inset)
+            setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 14), dp(activity, 11))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(activity, 16)
+            }
+        }
+        val currentVerTv = TextView(activity).apply {
+            text = "Installed  v${BuildConfig.VERSION_NAME}"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val arrowTv = TextView(activity).apply {
+            text = "→"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 14f
+            setPadding(dp(activity, 8), 0, dp(activity, 8), 0)
+        }
+        val nextVerTv = TextView(activity).apply {
+            text = "v${info.versionName}"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 13f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        versionStrip.addView(currentVerTv)
+        versionStrip.addView(arrowTv)
+        versionStrip.addView(nextVerTv)
+        card.addView(versionStrip)
+
+        // Description
+        val bodyTv = TextView(activity).apply {
+            text = if (isForce) {
+                "Please update now to keep using Panel Bazaar BD. Your account login, wallet balance, and key vault remain completely safe."
+            } else {
+                "Install the latest release right inside the app without losing your login session or saved keys."
+            }
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13.5f
+            setLineSpacing(dp(activity, 4).toFloat(), 1f)
+            setPadding(0, dp(activity, 14), 0, 0)
+        }
+        card.addView(bodyTv)
+
+        // Optional Changelog Scroll Box
+        if (info.changelog.isNotEmpty()) {
+            val changelogScroll = ScrollView(activity).apply {
+                setBackgroundResource(R.drawable.bg_native_inset)
+                setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(activity, 12)
+                }
+            }
+            val changelogTv = TextView(activity).apply {
+                text = info.changelog
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12.5f
+                setLineSpacing(dp(activity, 3).toFloat(), 1f)
+                maxLines = 7
+                movementMethod = ScrollingMovementMethod()
+            }
+            changelogScroll.addView(changelogTv)
+            card.addView(changelogScroll)
+        }
+
+        // Primary CTA Button
+        var dialogRef: AlertDialog? = null
+        val updateBtn = TextView(activity).apply {
+            text = "Update Now"
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_native_btn_primary)
+            setTextColor(Color.WHITE)
+            textSize = 14.5f
+            setTypeface(typeface, Typeface.BOLD)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(activity, 48)
+            ).apply {
+                topMargin = dp(activity, 18)
+            }
+            setOnClickListener {
                 currentPromptDialog = null
+                try { dialogRef?.dismiss() } catch (_: Throwable) {}
                 startUpdateFlow(activity, info)
             }
+        }
+        card.addView(updateBtn)
 
         if (!isForce) {
-            builder.setNegativeButton("Later") { _, _ ->
-                currentPromptDialog = null
+            val laterBtn = TextView(activity).apply {
+                text = "Remind Me Later"
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_native_btn_ghost)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13.5f
+                setTypeface(typeface, Typeface.BOLD)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(activity, 44)
+                ).apply {
+                    topMargin = dp(activity, 10)
+                }
+                setOnClickListener {
+                    currentPromptDialog = null
+                    try { dialogRef?.dismiss() } catch (_: Throwable) {}
+                }
             }
-            builder.setCancelable(true)
-        } else {
-            builder.setCancelable(false)
+            card.addView(laterBtn)
         }
 
-        val dialog = builder.create()
+        val dialog = showStyledDialog(activity, wrapInDialogCard(activity, card), cancelable = !isForce)
+        dialogRef = dialog
         if (isForce) {
             dialog.setCanceledOnTouchOutside(false)
             dialog.setOnKeyListener { _, keyCode, _ ->
@@ -380,7 +570,6 @@ object AppUpdater {
             }
         }
         currentPromptDialog = dialog
-        dialog.show()
     }
 
     private fun startUpdateFlow(activity: Activity, info: UpdateInfo) {
@@ -408,37 +597,106 @@ object AppUpdater {
         isDownloading = true
         val cancelled = AtomicBoolean(false)
 
-        val container = LinearLayout(activity).apply {
+        val card = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(56, 36, 56, 20)
         }
+
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconFrame = FrameLayout(activity).apply {
+            setBackgroundResource(R.drawable.bg_native_badge_emerald)
+            val size = dp(activity, 42)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(activity, 12)
+            }
+            addView(
+                ImageView(activity).apply {
+                    setImageResource(R.drawable.ic_update_download)
+                    val iconSize = dp(activity, 20)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                }
+            )
+        }
+        val titleCol = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val titleTv = TextView(activity).apply {
+            text = "Downloading v${info.versionName}"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 16.5f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val subTv = TextView(activity).apply {
+            text = "Preparing signed installer package…"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+        }
+        titleCol.addView(titleTv)
+        titleCol.addView(subTv)
+        val pctTv = TextView(activity).apply {
+            text = "0%"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 15f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        headerRow.addView(iconFrame)
+        headerRow.addView(titleCol)
+        headerRow.addView(pctTv)
+        card.addView(headerRow)
+
         val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             max = 100
-        }
-        val statusText = TextView(activity).apply {
-            text = "Connecting to server…"
-            setTextColor(Color.parseColor("#9CA3AF"))
-            textSize = 13f
-            gravity = Gravity.START
-            setPadding(0, 20, 0, 0)
-        }
-        container.addView(progressBar)
-        container.addView(statusText)
-
-        val dlgBuilder = AlertDialog.Builder(activity)
-            .setTitle("Downloading v${info.versionName}")
-            .setView(container)
-            .setCancelable(false)
-
-        if (!isForce) {
-            dlgBuilder.setNegativeButton("Cancel") { _, _ ->
-                cancelled.set(true)
+            progressDrawable = ContextCompat.getDrawable(activity, R.drawable.bg_native_progress)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(activity, 8)
+            ).apply {
+                topMargin = dp(activity, 18)
             }
         }
+        card.addView(progressBar)
 
-        val dialog = dlgBuilder.create()
-        dialog.show()
+        val statusText = TextView(activity).apply {
+            text = "Connecting to release mirror…"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.START
+            setPadding(0, dp(activity, 10), 0, 0)
+        }
+        card.addView(statusText)
+
+        var dialogRef: AlertDialog? = null
+        if (!isForce) {
+            val cancelBtn = TextView(activity).apply {
+                text = "Cancel Download"
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_native_btn_ghost)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(activity, 42)
+                ).apply {
+                    topMargin = dp(activity, 16)
+                }
+                setOnClickListener {
+                    cancelled.set(true)
+                    try { dialogRef?.dismiss() } catch (_: Throwable) {}
+                }
+            }
+            card.addView(cancelBtn)
+        }
+
+        val dialog = showStyledDialog(activity, wrapInDialogCard(activity, card), cancelable = false)
+        dialogRef = dialog
 
         executor.execute {
             val apkFile = downloadApk(activity, info.apkUrl, cancelled) { downloadedBytes, totalBytes, bytesPerSec ->
@@ -451,10 +709,13 @@ object AppUpdater {
                         val totalMb = String.format(Locale.US, "%.2f", totalBytes / (1024.0 * 1024.0))
                         progressBar.isIndeterminate = false
                         progressBar.progress = pct
-                        statusText.text = "$pct%  •  $dlMb MB / $totalMb MB  •  $speedStr"
+                        pctTv.text = "$pct%"
+                        subTv.text = "Transferring update package…"
+                        statusText.text = "$dlMb MB / $totalMb MB  ·  $speedStr"
                     } else {
                         progressBar.isIndeterminate = true
-                        statusText.text = "$dlMb MB downloaded  •  $speedStr"
+                        pctTv.text = "…"
+                        statusText.text = "$dlMb MB downloaded  ·  $speedStr"
                     }
                 }
             }
@@ -469,24 +730,103 @@ object AppUpdater {
                 if (activity.isFinishing || activity.isDestroyed || cancelled.get()) return@runOnUiThread
 
                 if (apkFile == null) {
-                    val errBuilder = AlertDialog.Builder(activity)
-                        .setTitle("Download Failed")
-                        .setMessage("Could not finish downloading the update package. Please check your connection and try again.")
-                        .setPositiveButton("Retry") { _, _ ->
-                            startUpdateFlow(activity, info)
-                        }
-                    if (!isForce) {
-                        errBuilder.setNegativeButton("Close", null)
-                    } else {
-                        errBuilder.setCancelable(false)
-                    }
-                    errBuilder.show()
+                    showDownloadErrorCard(activity, info, isForce)
                     return@runOnUiThread
                 }
 
                 installApkFile(activity, apkFile)
             }
         }
+    }
+
+    private fun showDownloadErrorCard(activity: Activity, info: UpdateInfo, isForce: Boolean) {
+        val errCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconFrame = FrameLayout(activity).apply {
+            setBackgroundResource(R.drawable.bg_native_badge_warn)
+            val size = dp(activity, 44)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(activity, 12)
+            }
+            addView(
+                ImageView(activity).apply {
+                    setImageResource(R.drawable.ic_warning_circle)
+                    val iconSize = dp(activity, 22)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                }
+            )
+        }
+        val titleTv = TextView(activity).apply {
+            text = "Update Download Failed"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        header.addView(iconFrame)
+        header.addView(titleTv)
+        errCard.addView(header)
+
+        val msgTv = TextView(activity).apply {
+            text = "Could not finish downloading v${info.versionName}. Please verify your internet connection and retry."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13.5f
+            setLineSpacing(dp(activity, 4).toFloat(), 1f)
+            setPadding(0, dp(activity, 12), 0, 0)
+        }
+        errCard.addView(msgTv)
+
+        var errDialogRef: AlertDialog? = null
+        val retryBtn = TextView(activity).apply {
+            text = "Retry Download"
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_native_btn_primary)
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(activity, 46)
+            ).apply {
+                topMargin = dp(activity, 16)
+            }
+            setOnClickListener {
+                try { errDialogRef?.dismiss() } catch (_: Throwable) {}
+                startUpdateFlow(activity, info)
+            }
+        }
+        errCard.addView(retryBtn)
+
+        if (!isForce) {
+            val closeBtn = TextView(activity).apply {
+                text = "Close"
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_native_btn_ghost)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                textSize = 13.5f
+                setTypeface(typeface, Typeface.BOLD)
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(activity, 42)
+                ).apply {
+                    topMargin = dp(activity, 10)
+                }
+                setOnClickListener {
+                    try { errDialogRef?.dismiss() } catch (_: Throwable) {}
+                }
+            }
+            errCard.addView(closeBtn)
+        }
+
+        errDialogRef = showStyledDialog(activity, wrapInDialogCard(activity, errCard), cancelable = !isForce)
     }
 
     private fun installApkFile(activity: Activity, apkFile: File) {

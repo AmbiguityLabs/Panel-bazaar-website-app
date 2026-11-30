@@ -24,7 +24,7 @@ export default function ProductCard({ product, minPrice, hasStock, inMaintenance
     .map((w) => w.charAt(0).toUpperCase())
     .join('');
 
-  const statusDotColor = inMaintenance ? '#f59e0b' : hasStock ? 'var(--accent)' : '#ef4444';
+  const statusColor = inMaintenance ? '#f59e0b' : hasStock ? 'var(--accent)' : '#ef4444';
   const statusLabel = inMaintenance
     ? isBn
       ? 'মেইনটেন্যান্স'
@@ -40,56 +40,50 @@ export default function ProductCard({ product, minPrice, hasStock, inMaintenance
   return (
     <Link
       to={`/topup/${product.id}`}
-      className="product-card"
-      style={{ display: 'flex', flexDirection: 'column', textDecoration: 'none' }}
+      className="product-card flex flex-col no-underline group"
     >
       {/* 4:3 Product Thumbnail — zero corner badge overlays */}
       <div
+        className="relative overflow-hidden shrink-0"
         style={{
-          position: 'relative',
           aspectRatio: '4/3',
-          overflow: 'hidden',
           background: 'var(--bg-2)',
-          flexShrink: 0,
           borderBottom: '1px solid var(--line)',
         }}
       >
         {showImage ? (
-          <img
-            src={product.image_url}
-            alt={product.name}
-            onError={() => setImgError(true)}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', opacity: inMaintenance ? 0.72 : 1 }}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-          />
+          <>
+            <img
+              src={product.image_url}
+              alt={product.name}
+              onError={() => setImgError(true)}
+              className="w-full h-full object-cover block transition-transform duration-200 group-hover:scale-[1.03]"
+              style={{ opacity: inMaintenance ? 0.68 : 1 }}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-x-0 bottom-0 h-10 pointer-events-none"
+              style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.28), transparent)' }}
+            />
+          </>
         ) : (
           <div
+            className="w-full h-full flex flex-col items-center justify-center gap-1"
             style={{
-              width: '100%',
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
               background:
-                'radial-gradient(circle at 30% 25%, var(--accent-s) 0%, transparent 60%), var(--bg-2)',
+                'radial-gradient(circle at 30% 25%, var(--accent-s) 0%, transparent 62%), var(--bg-2)',
             }}
           >
             <span
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '1.35rem',
-                fontWeight: 600,
-                letterSpacing: '-0.02em',
-                color: 'var(--text-dim)',
-              }}
+              className="font-mono text-2xl font-semibold tracking-tight"
+              style={{ color: 'var(--text-dim)' }}
             >
               {initials}
             </span>
             {product.category && (
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-mute)' }}>
+              <span className="text-[11px]" style={{ color: 'var(--text-mute)' }}>
                 {product.category}
               </span>
             )}
@@ -97,35 +91,16 @@ export default function ProductCard({ product, minPrice, hasStock, inMaintenance
         )}
       </div>
 
-      {/* Product Info */}
-      <div
-        style={{
-          padding: '12px 14px',
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '4px',
-        }}
-      >
+      {/* Card Body */}
+      <div className="p-3.5 flex-1 flex flex-col gap-1.5">
         {/* Quiet unboxed category & availability line */}
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '0.75rem',
-            color: inMaintenance ? '#f59e0b' : 'var(--text-mute)',
-            minWidth: 0,
-          }}
+          className="flex items-center gap-1.5 text-[11px] font-medium min-w-0"
+          style={{ color: inMaintenance ? '#f59e0b' : 'var(--text-mute)' }}
         >
           <span
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: 999,
-              flexShrink: 0,
-              background: statusDotColor,
-            }}
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ background: statusColor }}
           />
           <span className="truncate">
             {product.category ? `${product.category} · ` : ''}
@@ -134,49 +109,27 @@ export default function ProductCard({ product, minPrice, hasStock, inMaintenance
         </div>
 
         {/* Product Title */}
-        <div
-          style={{
-            fontWeight: 600,
-            fontSize: '0.9rem',
-            color: 'var(--text)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-            lineHeight: 1.35,
-          }}
+        <h3
+          className="m-0 font-semibold text-sm leading-snug line-clamp-2"
+          style={{ color: 'var(--text)' }}
         >
           {product.name}
-        </div>
+        </h3>
 
-        {/* Price Row */}
+        {/* Price Baseline & Buy Action */}
         <div
-          style={{
-            marginTop: 'auto',
-            paddingTop: '10px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-          }}
+          className="mt-auto pt-2.5 flex items-center justify-between gap-2"
+          style={{ borderTop: '1px solid var(--line)' }}
         >
           <span
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.95rem',
-              fontWeight: 600,
-              fontVariantNumeric: 'tabular-nums',
-              color: !inMaintenance && hasStock ? 'var(--text)' : 'var(--text-faint)',
-            }}
+            className="font-mono text-[15px] font-semibold tabular-nums"
+            style={{ color: !inMaintenance && hasStock ? 'var(--text)' : 'var(--text-faint)' }}
           >
             {minPrice !== null ? `৳${minPrice.toLocaleString()}` : '--'}
           </span>
           <span
+            className="inline-flex items-center gap-0.5 text-xs font-semibold shrink-0 whitespace-nowrap"
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 2,
-              fontSize: '0.75rem',
-              fontWeight: 500,
               color: inMaintenance ? '#f59e0b' : hasStock ? 'var(--accent)' : 'var(--text-faint)',
             }}
           >
@@ -184,9 +137,13 @@ export default function ProductCard({ product, minPrice, hasStock, inMaintenance
               ? isBn
                 ? 'বন্ধ'
                 : 'Paused'
-              : isBn
-                ? 'কিনুন'
-                : 'Buy'}
+              : hasStock
+                ? isBn
+                  ? 'কিনুন'
+                  : 'Buy'
+                : isBn
+                  ? 'দেখুন'
+                  : 'View'}
             <ArrowUpRight size={13} />
           </span>
         </div>

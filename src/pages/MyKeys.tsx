@@ -1,6 +1,6 @@
 /**
  * @license SPDX-License-Identifier: Apache-2.0
- * LUMEN MyKeys — glass key vault display
+ * MyKeys — digital key & credential vault with direct product setup guide links
  */
 
 import React, { useEffect, useState } from 'react';
@@ -8,12 +8,15 @@ import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Key, ShieldCheck, Copy, Check, ExternalLink, Loader2, RefreshCw, Layers } from 'lucide-react';
+import { useLang } from '../context/LangContext';
+import { Key, ShieldCheck, Copy, Check, Loader2, RefreshCw, BookOpen, ArrowRight } from 'lucide-react';
 import { formatDurationShort } from '../utils/duration';
 
 export default function MyKeys() {
   const { user } = useAuth();
   const { showError, showSuccess } = useToast();
+  const { lang } = useLang();
+  const isBn = lang === 'bn';
 
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,6 +36,7 @@ export default function MyKeys() {
           packages:package_id (
             *,
             products:product_id (
+              id,
               name
             )
           ),
@@ -63,15 +67,19 @@ export default function MyKeys() {
     }
   };
 
-  useEffect(() => { fetchPurchasedCodes(); }, [user]);
+  useEffect(() => {
+    fetchPurchasedCodes();
+  }, [user]);
 
   const formatDate = (dateString: string) => {
     if (!dateString) return '';
     try {
       const d = new Date(dateString);
       const pad = (n: number) => n.toString().padStart(2, '0');
-      return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    } catch { return dateString; }
+      return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return dateString;
+    }
   };
 
   const getDeliverableContent = (stockItem: any) => {
@@ -85,18 +93,18 @@ export default function MyKeys() {
   const handleCopy = (itemId: string, content: string) => {
     navigator.clipboard.writeText(content);
     setCopiedId(itemId);
-    showSuccess('Code copied to clipboard');
+    showSuccess(isBn ? 'কোড কপি হয়েছে' : 'Code copied to clipboard');
     setTimeout(() => setCopiedId(null), 2000);
   };
 
   if (loading) {
     return (
-      <div className="page-enter" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center' }}>
-          <Loader2 size={32} color="var(--accent)" style={{ animation: 'spin 1s linear infinite', marginBottom: 12 }} />
+      <div className="page-enter page-wrap flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 size={30} color="var(--accent)" style={{ animation: 'spin 1s linear infinite', margin: '0 auto 10px' }} />
           <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-          <p style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-mute)' }}>
-            Loading keys…
+          <p className="font-mono text-xs" style={{ color: 'var(--text-mute)' }}>
+            {isBn ? 'ভল্ট লোড হচ্ছে…' : 'Loading key vault…'}
           </p>
         </div>
       </div>
@@ -104,40 +112,48 @@ export default function MyKeys() {
   }
 
   return (
-    <div className="page-enter" style={{ minHeight: '100vh', paddingBottom: '6rem' }}>
-      <div style={{ maxWidth: 768, margin: '0 auto', padding: '5.5rem 1.25rem 2rem' }}>
-
+    <div className="page-enter page-wrap">
+      <div className="max-w-[780px] mx-auto px-4 pt-5 pb-10">
         {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '1rem', marginBottom: '1.5rem', borderBottom: '1px solid var(--line)' }}>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text)' }}>
-            My keys
-          </h1>
+        <div
+          className="flex items-center justify-between pb-3.5 mb-5"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
+          <div>
+            <h1 className="m-0 text-xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+              {isBn ? 'আমার কী ভল্ট' : 'My Keys'}
+            </h1>
+            <p className="m-0 mt-0.5 text-xs" style={{ color: 'var(--text-mute)' }}>
+              {items.length} {isBn ? 'টি ডেলিভার্ড আইটেম' : 'delivered licenses & accounts'}
+            </p>
+          </div>
           <button
+            type="button"
             onClick={fetchPurchasedCodes}
+            className="w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer"
             style={{
-              width: 34, height: 34,
               background: 'var(--bg-1)',
               border: '1px solid var(--line-2)',
-              borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', color: 'var(--text-mute)',
+              color: 'var(--text-dim)',
             }}
             title="Refresh"
+            aria-label="Refresh keys"
           >
             <RefreshCw size={15} />
           </button>
         </div>
 
         {items.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          <div className="flex flex-col gap-4">
             {items.map((order) => {
               let packLabel = '';
               let productName = '';
-              let pkgDays: number | null = null;
+              let productId: string | null = null;
 
               if (order.packages) {
                 const pkg = order.packages;
+                productId = pkg.product_id || pkg.products?.id || null;
                 productName = pkg.products?.name || 'Product';
-                pkgDays = pkg.days;
                 packLabel = `${productName} · ${formatDurationShort(pkg)}`;
               } else if (order.custom_bundles) {
                 productName = order.custom_bundles.name || 'Bundle';
@@ -150,39 +166,28 @@ export default function MyKeys() {
               const orderItemsList = order.order_items || [];
 
               return (
-                <div key={order.id} style={{
-                  background: 'var(--card-bg)',
-                  border: '1px solid var(--card-border)',
-                  borderRadius: 12,
-                  boxShadow: 'var(--shadow-card)',
-                  padding: '1.25rem',
-                }}>
+                <div key={order.id} className="glass-card--static p-4 sm:p-5">
                   {/* Order meta header */}
-                  <div style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
-                    paddingBottom: '1rem', marginBottom: '1rem',
-                    borderBottom: '1px solid var(--line)',
-                    flexWrap: 'wrap', gap: '0.75rem',
-                  }}>
-                    <div>
-                      <h3 style={{ margin: 0, fontWeight: 600, fontSize: '0.95rem', color: 'var(--text)' }}>
+                  <div
+                    className="flex justify-between items-start pb-3.5 mb-3.5 flex-wrap gap-2"
+                    style={{ borderBottom: '1px solid var(--line)' }}
+                  >
+                    <div className="min-w-0">
+                      <h3 className="m-0 font-semibold text-sm sm:text-base" style={{ color: 'var(--text)' }}>
                         {packLabel}
                       </h3>
-                      <div style={{
-                        marginTop: '0.25rem',
-                        fontSize: '0.72rem',
-                        fontFamily: 'var(--font-mono)',
-                        fontVariantNumeric: 'tabular-nums',
-                        color: 'var(--text-faint)',
-                      }}>
+                      <div
+                        className="mt-1 text-xs font-mono tabular-nums"
+                        style={{ color: 'var(--text-faint)' }}
+                      >
                         {formatDate(order.created_at)}
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <span className="badge badge-green" style={{ display: 'inline-flex', marginBottom: 4 }}>
-                        <ShieldCheck size={10} /> Delivered
+                    <div className="text-right shrink-0">
+                      <span className="badge badge-green inline-flex">
+                        <ShieldCheck size={10} /> {isBn ? 'ডেলিভার্ড' : 'Delivered'}
                       </span>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', fontVariantNumeric: 'tabular-nums', color: 'var(--text-mute)', marginTop: 2 }}>
+                      <div className="font-mono text-xs tabular-nums mt-1" style={{ color: 'var(--text-mute)' }}>
                         ৳{Number(order.amount_paid).toLocaleString()}
                       </div>
                     </div>
@@ -190,47 +195,56 @@ export default function MyKeys() {
 
                   {/* Keys */}
                   {orderItemsList.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    <div className="flex flex-col gap-3">
                       {orderItemsList.map((itemObj: any, index: number) => {
                         const stockItem = itemObj.stock_items;
                         if (!stockItem) return null;
                         const deliveryVal = getDeliverableContent(stockItem);
                         const keyId = `${order.id}-${stockItem.id}`;
                         const isCopied = copiedId === keyId;
-                        const displayIdx = orderItemsList.length > 1 ? ` (Item ${index + 1})` : '';
+                        const displayIdx = orderItemsList.length > 1 ? ` #${index + 1}` : '';
 
                         return (
                           <div key={stockItem.id}>
-                            <div style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-mute)', marginBottom: '0.4rem', fontFamily: 'var(--font-mono)' }}>
-                              Activation code{displayIdx} · {stockItem.item_type}
+                            <div
+                              className="text-[11px] font-medium mb-1.5 font-mono"
+                              style={{ color: 'var(--text-mute)' }}
+                            >
+                              {isBn ? 'অ্যাক্টিভেশন কোড' : 'Activation code'}
+                              {displayIdx} · {stockItem.item_type}
                             </div>
-                            <div style={{
-                              display: 'flex', alignItems: 'center', gap: '0.75rem',
-                              background: 'var(--code-bg)',
-                              border: '1px solid var(--code-border)',
-                              borderRadius: 14, padding: '0.875rem 1rem',
-                            }}>
-                              <code style={{
-                                flex: 1, fontFamily: 'var(--font-mono)', fontSize: '0.8125rem',
-                                fontWeight: 600, color: 'var(--accent)', wordBreak: 'break-all',
-                                userSelect: 'all',
-                              }}>
+                            <div
+                              className="flex items-center gap-3 rounded-xl px-3.5 py-3"
+                              style={{
+                                background: 'var(--code-bg)',
+                                border: '1px solid var(--code-border)',
+                              }}
+                            >
+                              <code
+                                className="flex-1 font-mono text-[13px] font-semibold break-all select-all"
+                                style={{ color: 'var(--accent)' }}
+                              >
                                 {deliveryVal}
                               </code>
                               <button
+                                type="button"
                                 onClick={() => handleCopy(keyId, deliveryVal)}
+                                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg text-xs font-semibold cursor-pointer shrink-0 transition-colors"
                                 style={{
-                                  display: 'inline-flex', alignItems: 'center', gap: 5,
-                                  padding: '0.45rem 0.85rem',
-                                  background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
+                                  background: isCopied ? 'var(--accent-s)' : 'var(--bg-1)',
                                   border: `1px solid ${isCopied ? 'var(--accent-g)' : 'var(--line-2)'}`,
-                                  borderRadius: 8, cursor: 'pointer',
-                                  color: isCopied ? 'var(--accent)' : 'var(--text-mute)',
-                                  fontSize: '0.72rem', fontWeight: 600,
-                                  transition: 'background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1)', flexShrink: 0,
+                                  color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
                                 }}
                               >
-                                {isCopied ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
+                                {isCopied ? (
+                                  <>
+                                    <Check size={12} /> {isBn ? 'কপি' : 'Copied'}
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} /> {isBn ? 'কপি' : 'Copy'}
+                                  </>
+                                )}
                               </button>
                             </div>
                           </div>
@@ -238,38 +252,47 @@ export default function MyKeys() {
                       })}
                     </div>
                   ) : (
-                    <div style={{
-                      padding: '1rem', textAlign: 'center',
-                      background: 'var(--code-bg)', border: '1px solid var(--code-border)', borderRadius: 12,
-                      fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-mute)',
-                    }}>
+                    <div
+                      className="p-4 text-center rounded-xl font-mono text-xs"
+                      style={{
+                        background: 'var(--code-bg)',
+                        border: '1px solid var(--code-border)',
+                        color: 'var(--text-mute)',
+                      }}
+                    >
                       No delivery content available.
                     </div>
                   )}
 
-                  {/* Feedback row */}
-                  <div style={{ marginTop: '1rem', paddingTop: '0.75rem', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'flex-end' }}>
-                    <a href="https://m.me/" target="_blank" rel="noopener noreferrer" style={{
-                      fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-mute)',
-                      textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4,
-                    }}>
-                      Write review
-                    </a>
-                  </div>
+                  {/* Footer action: jump straight to Product Setup Tutorial & Downloads */}
+                  {productId && (
+                    <div
+                      className="mt-3.5 pt-3 flex items-center justify-end"
+                      style={{ borderTop: '1px solid var(--line)' }}
+                    >
+                      <Link
+                        to={`/topup/${productId}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold no-underline"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        <BookOpen size={13} />
+                        <span>{isBn ? 'সেটআপ গাইড ও ফাইল দেখুন' : 'Open Setup Guide & Files'}</span>
+                      </Link>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         ) : (
-          <div className="empty-state">
+          <div className="empty-state glass-card--static">
             <Key size={32} color="var(--text-faint)" />
-            <div>
-              <h3 style={{ margin: 0, fontWeight: 600, fontSize: '1rem', color: 'var(--text-dim)' }}>
-                No keys yet
-              </h3>
-            </div>
-            <Link to="/" className="btn-accent" style={{ textDecoration: 'none', fontSize: '0.8rem' }}>
-              Store
+            <h3 className="m-0 font-semibold text-base" style={{ color: 'var(--text-dim)' }}>
+              {isBn ? 'এখনও কোনো কী নেই' : 'No keys yet'}
+            </h3>
+            <Link to="/" className="btn-accent no-underline">
+              <span>{isBn ? 'স্টোরে যান' : 'Browse Store'}</span>
+              <ArrowRight size={14} />
             </Link>
           </div>
         )}

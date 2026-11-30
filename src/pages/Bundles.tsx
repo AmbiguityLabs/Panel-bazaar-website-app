@@ -125,11 +125,11 @@ export default function Bundles() {
 
   if (loading) {
     return (
-      <div className="page-enter" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center' }}>
-          <Loader2 size={32} color="var(--accent)" style={{ animation: 'spin 1s linear infinite', marginBottom: 12 }} />
+      <div className="page-enter page-wrap flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 size={30} color="var(--accent)" style={{ animation: 'spin 1s linear infinite', margin: '0 auto 10px' }} />
           <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-          <p style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: 'var(--text-mute)' }}>
+          <p className="font-mono text-xs" style={{ color: 'var(--text-mute)' }}>
             Loading bundles…
           </p>
         </div>
@@ -138,17 +138,22 @@ export default function Bundles() {
   }
 
   return (
-    <div className="page-enter" style={{ minHeight: '100vh', paddingBottom: '6rem' }}>
-      <div style={{ maxWidth: 900, margin: '0 auto', padding: '5.5rem 1.25rem 2rem' }}>
+    <div className="page-enter page-wrap">
+      <div className="max-w-[920px] mx-auto px-4 pt-5 pb-10">
 
         {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '1rem', marginBottom: '1.5rem', borderBottom: '1px solid var(--line)' }}>
-          <h1 style={{ margin: 0, fontSize: '1.35rem', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--text)' }}>
-            Bundles
-          </h1>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: 'var(--text-mute)' }}>
-            {bundles.length}
-          </span>
+        <div className="flex items-center justify-between pb-3.5 mb-5" style={{ borderBottom: '1px solid var(--line)' }}>
+          <div>
+            <h1 className="m-0 text-xl font-semibold tracking-tight" style={{ color: 'var(--text)' }}>
+              Bundles
+            </h1>
+            <p className="m-0 mt-0.5 text-xs" style={{ color: 'var(--text-mute)' }}>
+              {bundles.length} curated value packs
+            </p>
+          </div>
+          <Link to="/" className="btn-ghost no-underline text-xs" style={{ minHeight: 38, padding: '0.45rem 0.85rem' }}>
+            <ArrowLeft size={13} /> Store
+          </Link>
         </div>
 
         {/* Purchase success */}

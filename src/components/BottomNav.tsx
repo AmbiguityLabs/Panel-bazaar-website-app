@@ -1,5 +1,5 @@
 /**
- * BottomNav — বাংলা লেবেল, অ্যাডমিনে লুকানো
+ * BottomNav — compact 56px mobile thumb bar with haptic feedback
  */
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -14,45 +14,51 @@ export default function BottomNav() {
   if (!user) return null;
 
   const tabs = [
-    { label: t.home,    path: '/',          icon: Home },
-    { label: t.funds,   path: '/add-fund',  icon: CreditCard },
-    { label: t.orders,  path: '/orders',    icon: ClipboardList },
-    { label: t.keys,    path: '/codes',     icon: Key },
-    { label: t.account, path: '/account',   icon: UserCircle },
+    { label: t.home, path: '/', icon: Home },
+    { label: t.funds, path: '/add-fund', icon: CreditCard },
+    { label: t.orders, path: '/orders', icon: ClipboardList },
+    { label: t.keys, path: '/codes', icon: Key },
+    { label: t.account, path: '/account', icon: UserCircle },
   ];
 
   return (
-    <div className="bottom-nav" style={{ display: 'block' }}>
-      <style dangerouslySetInnerHTML={{ __html: '@media(min-width:768px){.bottom-nav{display:none!important;}}' }} />
-      <div style={{ display: 'flex', height: 60 }}>
+    <nav className="bottom-nav md:hidden" aria-label="Mobile Navigation">
+      <div className="grid grid-cols-5 h-[56px]">
         {tabs.map(({ label, path, icon: Icon }) => {
           const active = path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
           return (
-            <NavLink key={path} to={path} style={{
-              flex: 1, display: 'flex', flexDirection: 'column',
-              alignItems: 'center', justifyContent: 'center', gap: 2,
-              textDecoration: 'none',
-              color: active ? 'var(--accent)' : 'var(--text-faint)',
-              position: 'relative',
-              WebkitTapHighlightColor: 'transparent',
-              transition: 'color 0.18s',
-            }}>
+            <NavLink
+              key={path}
+              to={path}
+              onClick={() => {
+                try {
+                  window.AndroidBridge?.hapticFeedback?.();
+                } catch {}
+              }}
+              className="relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] no-underline transition-colors"
+              style={{
+                color: active ? 'var(--accent)' : 'var(--text-faint)',
+                WebkitTapHighlightColor: 'transparent',
+              }}
+            >
               {active && (
-                <div style={{
-                  position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)',
-                  width: 24, height: 2, background: 'var(--accent)', borderRadius: '0 0 2px 2px',
-                }} />
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-[2.5px] rounded-b-full"
+                  style={{ background: 'var(--accent)' }}
+                />
               )}
-              <div>
-                <Icon size={20} strokeWidth={active ? 2 : 1.6} />
-              </div>
-              <span style={{ fontSize: '0.6875rem', fontWeight: active ? 600 : 500, lineHeight: 1.1, maxWidth: 56, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <Icon size={20} strokeWidth={active ? 2.1 : 1.65} />
+              <span
+                className="text-[11px] leading-tight truncate max-w-[60px]"
+                style={{ fontWeight: active ? 600 : 500 }}
+              >
                 {label}
               </span>
             </NavLink>
           );
         })}
       </div>
-    </div>
+    </nav>
   );
 }

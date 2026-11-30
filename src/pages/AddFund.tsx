@@ -315,10 +315,9 @@ export default function AddFund() {
   return (
     <div className="page-enter page-wrap">
       <div
+        className="mx-auto px-4 pt-5 pb-12"
         style={{
-          maxWidth: activeTab === 'history' ? 920 : 500,
-          margin: '0 auto',
-          padding: '1.25rem 1rem 3rem',
+          maxWidth: activeTab === 'history' ? 920 : 520,
           transition: 'max-width 0.2s ease',
         }}
       >
@@ -329,14 +328,8 @@ export default function AddFund() {
         >
           <div>
             <h1
-              style={{
-                fontFamily: 'var(--font-sans)',
-                fontSize: '1.35rem',
-                fontWeight: 600,
-                color: 'var(--text)',
-                margin: 0,
-                letterSpacing: '-0.02em',
-              }}
+              className="m-0 text-xl font-semibold tracking-tight"
+              style={{ color: 'var(--text)' }}
             >
               {activeTab === 'history'
                 ? isBn
@@ -347,7 +340,7 @@ export default function AddFund() {
                   : 'Add Funds'}
             </h1>
             {activeTab === 'add' && (
-              <span style={{ color: 'var(--text-mute)', fontSize: '0.73rem' }}>
+              <span className="text-xs" style={{ color: 'var(--text-mute)' }}>
                 bKash · Nagad · Rocket · Upay
               </span>
             )}
@@ -356,21 +349,21 @@ export default function AddFund() {
           <button
             type="button"
             onClick={() => setShowTutorial(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
             style={{
               background: 'var(--accent-s)',
               border: '1px solid var(--accent-g)',
               color: 'var(--accent)',
             }}
           >
-            <BookOpen size={13} />
+            <BookOpen size={14} />
             <span>{isBn ? 'টিউটোরিয়াল' : 'Tutorial'}</span>
           </button>
         </div>
 
         {/* 2-Tab Switcher: Add Fund vs Fund History */}
         <div
-          className="grid grid-cols-2 p-1 rounded-xl mb-4"
+          className="grid grid-cols-2 p-1 rounded-2xl mb-4"
           style={{
             background: 'var(--bg-1)',
             border: '1px solid var(--line-2)',
@@ -379,7 +372,7 @@ export default function AddFund() {
           <button
             type="button"
             onClick={() => switchTab('add')}
-            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+            className="flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
             style={{
               background: activeTab === 'add' ? 'var(--text)' : 'transparent',
               color: activeTab === 'add' ? 'var(--bg)' : 'var(--text-mute)',
@@ -393,7 +386,7 @@ export default function AddFund() {
           <button
             type="button"
             onClick={() => switchTab('history')}
-            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+            className="flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
             style={{
               background: activeTab === 'history' ? 'var(--text)' : 'transparent',
               color: activeTab === 'history' ? 'var(--bg)' : 'var(--text-mute)',
@@ -404,13 +397,12 @@ export default function AddFund() {
             <span>{isBn ? 'লেনদেনের হিসাব' : 'Fund History'}</span>
             {topupSessions.length > 0 && (
               <span
-                className="font-mono text-[11px] px-1.5 rounded tabular-nums"
+                className="font-mono text-[11px] tabular-nums"
                 style={{
-                  background: declinedCount > 0 ? 'rgba(239,68,68,0.14)' : 'var(--bg-2)',
-                  color: declinedCount > 0 ? '#ef4444' : 'var(--text-mute)',
+                  color: declinedCount > 0 ? '#ef4444' : activeTab === 'history' ? 'var(--bg)' : 'var(--text-mute)',
                 }}
               >
-                {topupSessions.length}
+                · {topupSessions.length}
               </span>
             )}
           </button>
@@ -418,29 +410,23 @@ export default function AddFund() {
 
         {activeTab === 'add' ? (
           <>
-            {/* Balance */}
-            <div
-              style={{
-                background: 'var(--card-bg)',
-                border: '1px solid var(--card-border)',
-                borderRadius: 12,
-                padding: '1rem 1.25rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: '1rem',
-              }}
-            >
-              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-mute)' }}>
-                {isBn ? 'বর্তমান ব্যালেন্স' : 'Current balance'}
-              </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '1.35rem', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--accent)' }}>
-                ৳{(balance || 0).toLocaleString()}
+            {/* Wallet Balance Hero Strip */}
+            <div className="store-hero-bar flex items-center justify-between gap-3 mb-4">
+              <div>
+                <div className="text-xs font-medium" style={{ color: 'var(--text-mute)' }}>
+                  {isBn ? 'বর্তমান ওয়ালেট ব্যালেন্স' : 'Current Wallet Balance'}
+                </div>
+                <div className="font-mono text-2xl font-semibold tabular-nums mt-0.5" style={{ color: 'var(--accent)' }}>
+                  ৳{(balance || 0).toLocaleString()}
+                </div>
+              </div>
+              <span className="text-[11px] font-mono" style={{ color: 'var(--text-mute)' }}>
+                {payMode === 'auto' ? (isBn ? 'ইনস্ট্যান্ট' : 'Auto Credit') : (isBn ? 'ম্যানুয়াল' : 'Admin Verify')}
               </span>
             </div>
 
             <form onSubmit={handleProceedPayment}>
-              <div className="glass-card--static flex flex-col gap-4" style={{ padding: '1.125rem' }}>
+              <div className="glass-card--static flex flex-col gap-4 p-4 sm:p-5">
                 {/* Payment Mode Switcher */}
                 <div
                   className="grid grid-cols-2 p-1 rounded-xl gap-1"
@@ -449,7 +435,7 @@ export default function AddFund() {
                   <button
                     type="button"
                     onClick={() => setPayMode('auto')}
-                    className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
                     style={{
                       background: payMode === 'auto' ? 'var(--accent-s)' : 'transparent',
                       color: payMode === 'auto' ? 'var(--accent)' : 'var(--text-mute)',
@@ -462,7 +448,7 @@ export default function AddFund() {
                   <button
                     type="button"
                     onClick={() => setPayMode('manual')}
-                    className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 min-h-[42px] px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
                     style={{
                       background: payMode === 'manual' ? 'var(--accent-s)' : 'transparent',
                       color: payMode === 'manual' ? 'var(--accent)' : 'var(--text-mute)',

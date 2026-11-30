@@ -196,96 +196,90 @@ export default function Home() {
     });
   }, [products, packages, searchQuery, activeCategory]);
 
+  const support = buildSupportContactLinks(siteSettings?.support_phone);
+
   return (
     <div className="page-enter page-wrap">
-      <div style={{ maxWidth: 1280, margin: '0 auto', padding: '1.25rem 1rem 2.5rem' }}>
-        {/* Storefront Title Bar */}
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4"
-          style={{ borderBottom: '1px solid var(--line)' }}
-        >
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <h1
-              style={{
-                margin: 0,
-                fontSize: 'clamp(1.25rem, 2.8vw, 1.65rem)',
-                fontWeight: 600,
-                letterSpacing: '-0.02em',
-                color: 'var(--text)',
-              }}
-            >
-              {activeCategory === 'All'
-                ? isBn
-                  ? 'সব প্রোডাক্ট'
-                  : 'All Products'
-                : activeCategory}
-            </h1>
-            {!isLoading && (
-              <span
+      <div className="max-w-[1280px] mx-auto px-4 pt-5 pb-10 flex flex-col gap-5">
+        {/* Storefront Command Header */}
+        <section className="store-hero-bar flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="min-w-0 flex flex-col gap-1">
+            <div className="text-[11px] font-mono font-medium" style={{ color: 'var(--accent)' }}>
+              {isBn ? 'ইনস্ট্যান্ট ডিজিটাল স্টোর · ২৪/৭ ডেলিভারি' : 'Instant Digital Store · 24/7 Key Delivery'}
+            </div>
+            <div className="flex items-baseline gap-2.5 min-w-0">
+              <h1
+                className="m-0 font-semibold tracking-tight truncate"
                 style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: '0.8rem',
-                  color: 'var(--text-mute)',
+                  fontSize: 'clamp(1.35rem, 3vw, 1.85rem)',
+                  color: 'var(--text)',
                 }}
               >
-                {filtered.length}
-              </span>
-            )}
+                {activeCategory === 'All'
+                  ? isBn
+                    ? 'ডিজিটাল ক্যাটালগ'
+                    : 'All Products'
+                  : activeCategory}
+              </h1>
+              {!isLoading && (
+                <span
+                  className="font-mono text-xs shrink-0 tabular-nums"
+                  style={{ color: 'var(--text-mute)' }}
+                >
+                  {filtered.length} {isBn ? 'টি আইটেম' : 'items'}
+                </span>
+              )}
+            </div>
           </div>
 
-          {(() => {
-            const support = buildSupportContactLinks(siteSettings?.support_phone);
-            return (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <a
-                  href={support.telHref}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium no-underline"
-                  style={{
-                    background: 'var(--bg-1)',
-                    border: '1px solid var(--line)',
-                    color: 'var(--text-dim)',
-                  }}
-                >
-                  <Phone size={12} color="var(--accent)" />
-                  <span className="font-mono">{support.displayPhone}</span>
-                </a>
-                <a
-                  href={support.whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Support on WhatsApp"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold no-underline"
-                  style={{
-                    background: 'rgba(37, 211, 102, 0.12)',
-                    border: '1px solid rgba(37, 211, 102, 0.3)',
-                    color: '#25D366',
-                  }}
-                >
-                  <MessageCircle size={12} />
-                  <span>WhatsApp</span>
-                </a>
-                <a
-                  href={support.telegramUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Support on Telegram"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold no-underline"
-                  style={{
-                    background: 'rgba(34, 158, 217, 0.12)',
-                    border: '1px solid rgba(34, 158, 217, 0.3)',
-                    color: '#38bdf8',
-                  }}
-                >
-                  <Send size={12} />
-                  <span>Telegram</span>
-                </a>
-              </div>
-            );
-          })()}
-        </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={support.telHref}
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-medium no-underline whitespace-nowrap"
+              style={{
+                background: 'var(--bg-1)',
+                border: '1px solid var(--line-2)',
+                color: 'var(--text-dim)',
+              }}
+            >
+              <Phone size={13} color="var(--accent)" />
+              <span className="font-mono tabular-nums">{support.displayPhone}</span>
+            </a>
+            <a
+              href={support.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Support on WhatsApp"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold no-underline whitespace-nowrap"
+              style={{
+                background: 'rgba(37, 211, 102, 0.12)',
+                border: '1px solid rgba(37, 211, 102, 0.3)',
+                color: '#25D366',
+              }}
+            >
+              <MessageCircle size={13} />
+              <span>WhatsApp</span>
+            </a>
+            <a
+              href={support.telegramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Support on Telegram"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold no-underline whitespace-nowrap"
+              style={{
+                background: 'rgba(34, 158, 217, 0.12)',
+                border: '1px solid rgba(34, 158, 217, 0.3)',
+                color: '#38bdf8',
+              }}
+            >
+              <Send size={13} />
+              <span>Telegram</span>
+            </a>
+          </div>
+        </section>
 
-        {/* Search & Category Toolbar */}
-        <div className="flex flex-col md:flex-row md:items-center gap-3 mb-6">
+        {/* Search & Category Filter Rail */}
+        <div className="flex flex-col md:flex-row md:items-center gap-3">
           <div className="w-full md:w-[340px] shrink-0">
             <UnifiedStoreSearch
               variant="inline"
@@ -301,9 +295,7 @@ export default function Home() {
             />
           </div>
 
-          <div
-            className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-1 pb-0.5"
-          >
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-1 pb-0.5">
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -316,7 +308,7 @@ export default function Home() {
             ))}
             <Link
               to="/bundles"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold no-underline whitespace-nowrap shrink-0 ml-auto"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-[10px] text-xs font-semibold no-underline whitespace-nowrap shrink-0 ml-auto"
               style={{
                 background: 'var(--accent-s)',
                 border: '1px solid var(--accent-g)',
@@ -324,7 +316,7 @@ export default function Home() {
               }}
             >
               <PackageIcon size={13} />
-              {isBn ? 'বান্ডেল' : 'Bundles'}
+              <span>{isBn ? 'বান্ডেল' : 'Bundles'}</span>
             </Link>
           </div>
         </div>
@@ -333,7 +325,7 @@ export default function Home() {
         {isLoading ? (
           <div className="prod-grid">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="sk" style={{ borderRadius: 12, aspectRatio: '4/4.3' }} />
+              <div key={i} className="sk" style={{ borderRadius: 16, aspectRatio: '4/4.3' }} />
             ))}
           </div>
         ) : filtered.length > 0 ? (
@@ -353,19 +345,19 @@ export default function Home() {
             })}
           </div>
         ) : (
-          <div className="empty-state">
+          <div className="empty-state glass-card--static">
             <AlertCircle size={34} color="var(--text-faint)" />
-            <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-dim)', fontSize: '0.9rem' }}>
+            <p className="m-0 font-semibold text-sm" style={{ color: 'var(--text-dim)' }}>
               {isBn ? 'কিছু পাওয়া যায়নি' : 'Nothing found'}
             </p>
             {(searchQuery || activeCategory !== 'All') && (
               <button
+                type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setActiveCategory('All');
                 }}
                 className="btn-ghost"
-                style={{ fontSize: '0.75rem', padding: '0.5rem 1.1rem' }}
               >
                 {isBn ? 'রিসেট' : 'Reset filters'}
               </button>

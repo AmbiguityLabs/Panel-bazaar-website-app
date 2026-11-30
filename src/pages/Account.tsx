@@ -122,7 +122,7 @@ export default function Account() {
 
   if (!user) {
     return (
-      <div className="page-enter" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="page-enter page-wrap flex items-center justify-center">
         <Loader2 size={32} color="var(--accent)" style={{ animation: 'spin 1s linear infinite' }} />
         <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
       </div>
@@ -137,20 +137,13 @@ export default function Account() {
   };
 
   return (
-    <div className="page-enter" style={{ minHeight: '100vh', paddingBottom: '6rem' }}>
-      <div style={{ maxWidth: 768, margin: '0 auto', padding: '5.5rem 1.25rem 2rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    <div className="page-enter page-wrap">
+      <div className="max-w-[780px] mx-auto px-4 pt-5 pb-10 flex flex-col gap-4">
         <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
 
         {/* ── Profile Header ── */}
-        <div style={{
-          background: 'var(--card-bg)',
-          border: '1px solid var(--card-border)',
-          borderRadius: 12, padding: '1.25rem',
-          boxShadow: 'var(--shadow-card)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          flexWrap: 'wrap', gap: '1rem',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div className="glass-card--static p-4 sm:p-5 flex items-center justify-between flex-wrap gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
             {/* Avatar */}
             {(() => {
               const rawAvatar = typeof user.user_metadata?.avatar_url === 'string' ? user.user_metadata.avatar_url : '';
@@ -160,135 +153,147 @@ export default function Account() {
                   src={safeAvatar}
                   alt=""
                   referrerPolicy="no-referrer"
-                  style={{
-                    width: 48, height: 48, borderRadius: 999,
-                    objectFit: 'cover',
-                    border: '1px solid var(--line-2)',
-                    flexShrink: 0,
-                  }}
+                  className="w-12 h-12 rounded-full object-cover shrink-0"
+                  style={{ border: '1px solid var(--line-2)' }}
                 />
               ) : (
-                <div style={{
-                  width: 48, height: 48, borderRadius: 999,
-                  background: 'var(--bg-2)',
-                  border: '1px solid var(--line-2)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontFamily: 'var(--font-mono)', fontSize: '1.1rem', fontWeight: 600, color: 'var(--text)',
-                }}>
+                <div
+                  className="w-12 h-12 rounded-full flex items-center justify-center font-mono text-lg font-semibold shrink-0"
+                  style={{
+                    background: 'var(--bg-2)',
+                    border: '1px solid var(--line-2)',
+                    color: 'var(--text)',
+                  }}
+                >
                   {user.display_name ? user.display_name.charAt(0).toUpperCase() : (user.email?.charAt(0).toUpperCase() || 'U')}
                 </div>
               );
             })()}
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 600, color: 'var(--text)' }}>
+            <div className="min-w-0">
+              <h1 className="m-0 text-lg font-semibold truncate" style={{ color: 'var(--text)' }}>
                 {user.display_name || user.email?.split('@')[0]}
               </h1>
-              <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: 'var(--text-mute)' }}>{user.email}</p>
-              <span style={{
-                display: 'inline-block', marginTop: '0.35rem',
-                fontSize: '0.72rem', fontWeight: 500,
-                color: 'var(--text-faint)', fontFamily: 'var(--font-mono)',
-              }}>
+              <p className="m-0 mt-0.5 text-xs truncate" style={{ color: 'var(--text-mute)' }}>{user.email}</p>
+              <span
+                className="inline-block mt-1 text-[11px] font-mono"
+                style={{ color: 'var(--text-faint)' }}
+              >
                 {getMemberSince()}
               </span>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <div className="flex items-center gap-2 flex-wrap">
             {dbUser?.role === 'admin' && (
-              <button onClick={() => navigate('/admin')} className="btn-accent" style={{ fontSize: '0.75rem', padding: '0.5rem 0.95rem' }}>
+              <button
+                type="button"
+                onClick={() => navigate('/admin')}
+                className="btn-accent text-xs"
+                style={{ minHeight: 38, padding: '0.45rem 0.9rem' }}
+              >
                 <ShieldCheck size={14} /> Admin console
               </button>
             )}
-            <button onClick={handleLogout} style={{
-              display: 'flex', alignItems: 'center', gap: '0.4rem',
-              padding: '0.5rem 1rem', borderRadius: 8,
-              background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.22)',
-              color: '#f87171', fontSize: '0.75rem', fontWeight: 600,
-              cursor: 'pointer',
-            }}>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer"
+              style={{
+                background: 'rgba(239,68,68,0.08)',
+                border: '1px solid rgba(239,68,68,0.22)',
+                color: '#f87171',
+              }}
+            >
               <LogOut size={13} /> Log out
             </button>
           </div>
         </div>
 
         {/* ── Balance + Stats ── */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '1rem' }}>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {/* Balance card */}
-          <div style={{
-            background: 'var(--card-bg)',
-            border: '1px solid var(--card-border)',
-            borderRadius: 12, padding: '1.25rem',
-            boxShadow: 'var(--shadow-card)',
-            gridColumn: 'span 2',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+          <div className="glass-card--static p-4 sm:p-5 col-span-2 flex flex-col justify-between gap-3">
+            <div className="flex justify-between items-start">
               <div>
-                <div style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-mute)', marginBottom: '0.3rem' }}>
-                  Balance
+                <div className="text-xs font-medium mb-1" style={{ color: 'var(--text-mute)' }}>
+                  Wallet Balance
                 </div>
                 <div className="balance-glow">৳{balance.toLocaleString()}</div>
               </div>
-              <button onClick={handleRefreshBalance} disabled={refreshing} style={{
-                width: 34, height: 34, background: 'var(--bg-2)', border: '1px solid var(--line-2)',
-                borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', color: 'var(--text-mute)',
-              }}>
+              <button
+                type="button"
+                onClick={handleRefreshBalance}
+                disabled={refreshing}
+                aria-label="Refresh balance"
+                className="w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
+                style={{ background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--text-mute)' }}
+              >
                 <RefreshCw size={14} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
               </button>
             </div>
-            <div style={{ display: 'flex', gap: '0.75rem' }}>
-              <button onClick={() => navigate('/add-fund')} className="btn-accent" style={{ flex: 1, fontSize: '0.75rem', padding: '0.6rem' }}>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/add-fund')}
+                className="btn-accent flex-1 text-xs"
+                style={{ minHeight: 40, padding: '0.5rem 0.75rem' }}
+              >
                 Add funds
               </button>
-              <button onClick={() => navigate('/')} className="btn-ghost" style={{ flex: 1, fontSize: '0.75rem', padding: '0.6rem' }}>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="btn-ghost flex-1 text-xs"
+                style={{ minHeight: 40, padding: '0.5rem 0.75rem' }}
+              >
                 Store
               </button>
             </div>
           </div>
 
           {/* Stat: Orders */}
-          <div style={{
-            background: 'var(--card-bg)', border: '1px solid var(--card-border)',
-            borderRadius: 12, padding: '1.25rem', boxShadow: 'var(--shadow-card)',
-          }}>
-            <ShoppingBag size={18} color="var(--accent)" style={{ marginBottom: 8 }} />
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.5rem', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
-              {statsLoading ? '—' : totalOrders}
+          <div className="glass-card--static p-4 flex flex-col justify-between">
+            <ShoppingBag size={18} color="var(--accent)" />
+            <div className="mt-3">
+              <div className="font-mono text-xl font-semibold tabular-nums" style={{ color: 'var(--text)' }}>
+                {statsLoading ? '—' : totalOrders}
+              </div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--text-mute)' }}>Total orders</div>
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-mute)', marginTop: 4 }}>Total orders</div>
           </div>
 
           {/* Stat: Spent */}
-          <div style={{
-            background: 'var(--card-bg)', border: '1px solid var(--card-border)',
-            borderRadius: 12, padding: '1.25rem', boxShadow: 'var(--shadow-card)',
-          }}>
-            <TrendingUp size={18} color="#818cf8" style={{ marginBottom: 8 }} />
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '1.5rem', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' }}>
-              {statsLoading ? '—' : `৳${totalSpent.toLocaleString()}`}
+          <div className="glass-card--static p-4 flex flex-col justify-between">
+            <TrendingUp size={18} color="#818cf8" />
+            <div className="mt-3">
+              <div className="font-mono text-xl font-semibold tabular-nums" style={{ color: 'var(--text)' }}>
+                {statsLoading ? '—' : `৳${totalSpent.toLocaleString()}`}
+              </div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--text-mute)' }}>Total spent</div>
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-mute)', marginTop: 4 }}>Total spent</div>
           </div>
+        </div>
 
-          {/* Referral */}
-          <div style={{
-            background: 'var(--card-bg)', border: '1px solid var(--card-border)',
-            borderRadius: 12, padding: '1.25rem', boxShadow: 'var(--shadow-card)',
-          }}>
-            <Award size={18} color="#fbbf24" style={{ marginBottom: 8 }} />
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-mute)', marginBottom: 8 }}>Referral link</div>
-            <button onClick={handleCopyReferral} style={{
-              display: 'inline-flex', alignItems: 'center', gap: 6,
-              padding: '0.5rem 0.75rem',
+        {/* Referral Row */}
+        <div className="glass-card--static p-4 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Award size={18} color="#fbbf24" className="shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold" style={{ color: 'var(--text)' }}>Referral Program</div>
+              <div className="text-[11px] truncate" style={{ color: 'var(--text-mute)' }}>Share your invite link with friends</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyReferral}
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer shrink-0"
+            style={{
               background: copiedLink ? 'var(--accent-s)' : 'var(--bg-2)',
               border: `1px solid ${copiedLink ? 'var(--accent-g)' : 'var(--line-2)'}`,
-              borderRadius: 8, cursor: 'pointer',
-              color: copiedLink ? 'var(--accent)' : 'var(--text-mute)',
-              fontSize: '0.75rem', fontWeight: 600,
-            }}>
-              {copiedLink ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy link</>}
-            </button>
-          </div>
+              color: copiedLink ? 'var(--accent)' : 'var(--text-dim)',
+            }}
+          >
+            {copiedLink ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy invite link</>}
+          </button>
         </div>
 
         {/* ── App Updates (In-App OTA) ── */}

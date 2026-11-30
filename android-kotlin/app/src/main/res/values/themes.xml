@@ -5,5 +5,7 @@
         <item name="android:navigationBarColor">@color/brand_bg</item>
         <item name="android:windowBackground">@color/brand_bg</item>
         <item name="colorPrimary">@color/brand_accent</item>
+        <item name="colorSecondary">@color/brand_accent</item>
+        <item name="colorSurface">@color/brand_surface</item>
     </style>
 </resources>

@@ -12,12 +12,14 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Message
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -32,8 +34,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -62,8 +65,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var externalNavBar: LinearLayout
     private lateinit var externalDomainText: TextView
+    private lateinit var externalSubText: TextView
     private lateinit var errorOverlay: LinearLayout
     private lateinit var errorDetailText: TextView
+    private lateinit var splashOverlay: LinearLayout
+    private var splashDismissed = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val bgExecutor = Executors.newSingleThreadScheduledExecutor()
     private var lastRequestedPath: String = "/"
@@ -135,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         initFcmTokenQuietly()
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.parseColor("#050608"))
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
             val insets = windowInsets.getInsets(
@@ -149,10 +155,10 @@ class MainActivity : AppCompatActivity() {
 
         swipeRefresh = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
-            setProgressBackgroundColorSchemeColor(Color.parseColor("#111114"))
+            setProgressBackgroundColorSchemeColor(Color.parseColor("#12151E"))
         }
         webView = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.parseColor("#050608"))
         }
         swipeRefresh.setOnChildScrollUpCallback { _, _ ->
             errorOverlay.visibility != View.VISIBLE && webView.scrollY > 0
@@ -161,48 +167,154 @@ class MainActivity : AppCompatActivity() {
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = false
             max = 100
+            progressDrawable = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_native_progress)
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                8
+                dp(3)
             )
         }
 
-        errorDetailText = TextView(this).apply {
-            setTextColor(Color.parseColor("#A1A1AA"))
-            textSize = 13f
+        // Branded initial splash overlay (fades out once WebView commits first paint)
+        val splashIconBox = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.bg_native_inset)
+            val boxSize = dp(72)
+            layoutParams = LinearLayout.LayoutParams(boxSize, boxSize).apply {
+                bottomMargin = dp(18)
+            }
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_brand_emblem)
+                    val iconSize = dp(34)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                }
+            )
+        }
+        val splashTitle = TextView(this).apply {
+            text = getString(R.string.app_name)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 21f
+            setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 32)
+        }
+        val splashSub = TextView(this).apply {
+            text = "Instant Digital Store & Key Vault"
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(22))
+        }
+        val splashLoader = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            progressDrawable = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_native_progress)
+            layoutParams = LinearLayout.LayoutParams(dp(110), dp(3))
+        }
+        splashOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#050608"))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(splashIconBox)
+            addView(splashTitle)
+            addView(splashSub)
+            addView(splashLoader)
+        }
+
+        // Elevated OLED Error Card Overlay
+        val errorIconWrap = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.bg_native_badge_warn)
+            val badgeSize = dp(56)
+            layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(16)
+            }
+            addView(
+                ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_wifi_off)
+                    val iconSize = dp(26)
+                    layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
+                }
+            )
         }
         val errorTitle = TextView(this).apply {
-            text = "Unable to load store"
-            setTextColor(Color.WHITE)
-            textSize = 18f
+            text = "Connection Interrupted"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 18.5f
+            setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        val retryBtn = Button(this).apply {
-            text = "Retry"
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
+        errorDetailText = TextView(this).apply {
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(8), 0, dp(20))
+        }
+        val retryBtn = TextView(this).apply {
+            text = "Retry Connection"
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_native_btn_primary)
             setTextColor(Color.WHITE)
-            setPadding(48, 20, 48, 20)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48)
+            )
+            setOnClickListener {
+                errorOverlay.visibility = View.GONE
+                loadAppPath(lastRequestedPath)
+            }
+        }
+        val homeFallbackBtn = TextView(this).apply {
+            text = "Reload Store Home"
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_native_btn_ghost)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 13.5f
+            setTypeface(typeface, Typeface.BOLD)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply {
+                topMargin = dp(10)
+            }
             setOnClickListener {
                 errorOverlay.visibility = View.GONE
                 loadAppPath("/")
             }
         }
-        errorOverlay = LinearLayout(this).apply {
+        val errorCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.BLACK)
-            setPadding(48, 48, 48, 48)
-            visibility = View.GONE
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundResource(R.drawable.bg_native_card)
+            val cardPad = dp(24)
+            setPadding(cardPad, cardPad, cardPad, cardPad)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            addView(errorIconWrap)
             addView(errorTitle)
             addView(errorDetailText)
             addView(retryBtn)
+            addView(homeFallbackBtn)
+        }
+        errorOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#050608"))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            visibility = View.GONE
+            addView(errorCard)
         }
 
         val contentContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.parseColor("#050608"))
             addView(
                 webView,
                 FrameLayout.LayoutParams(
@@ -217,13 +329,21 @@ class MainActivity : AppCompatActivity() {
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
             )
+            addView(
+                splashOverlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
         }
 
-        val extBackBtn = TextView(this).apply {
-            text = "← Back"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setPadding(24, 18, 24, 18)
+        val extBackBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_nav_back)
+            setBackgroundResource(R.drawable.bg_native_icon_btn)
+            contentDescription = "Back"
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
             setOnClickListener {
                 if (webView.canGoBack()) {
                     webView.goBack()
@@ -232,32 +352,89 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        val extLockIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_shield_lock)
+            layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply {
+                marginEnd = dp(6)
+            }
+        }
         externalDomainText = TextView(this).apply {
-            setTextColor(Color.parseColor("#A1A1AA"))
-            textSize = 12f
-            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+        }
+        externalSubText = TextView(this).apply {
+            text = "Secured In-App Session"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 10.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val extDomainRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(extLockIcon)
+            addView(externalDomainText)
+        }
+        val extTitleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(8), 0)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(extDomainRow)
+            addView(externalSubText)
+        }
+        val extRefreshBtn = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_nav_refresh)
+            setBackgroundResource(R.drawable.bg_native_icon_btn)
+            contentDescription = "Reload page"
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener {
+                webView.reload()
+            }
         }
         val extStoreBtn = TextView(this).apply {
-            text = "✕ Store"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
-            textSize = 13f
-            setPadding(24, 18, 24, 18)
+            text = "Store"
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.bg_native_btn_ghost)
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 12.5f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(14), 0, dp(14), 0)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(38)
+            )
             setOnClickListener {
                 loadAppPath("/")
             }
         }
-        externalNavBar = LinearLayout(this).apply {
+        val extBarRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#111114"))
-            setPadding(12, 6, 12, 6)
-            visibility = View.GONE
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             addView(extBackBtn)
-            addView(externalDomainText)
+            addView(extTitleCol)
+            addView(extRefreshBtn)
             addView(extStoreBtn)
+        }
+        val extBottomDivider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#1F2430"))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+        }
+        externalNavBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B0D12"))
+            visibility = View.GONE
+            addView(extBarRow)
+            addView(extBottomDivider)
         }
 
         val webContainer = FrameLayout(this).apply {
@@ -324,7 +501,28 @@ class MainActivity : AppCompatActivity() {
             intent?.getStringExtra(NotificationHelper.EXTRA_TARGET_PATH)
         )
         loadAppPath(startPath)
+        splashOverlay.postDelayed({ dismissSplash() }, 3500L)
         AppUpdater.checkForUpdate(this, silentIfLatest = true)
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+
+    private fun dismissSplash() {
+        if (splashDismissed || !::splashOverlay.isInitialized) return
+        splashDismissed = true
+        if (splashOverlay.visibility != View.VISIBLE) return
+        splashOverlay.animate()
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction {
+                splashOverlay.visibility = View.GONE
+            }
+            .start()
     }
 
     override fun onStart() {
@@ -468,7 +666,8 @@ class MainActivity : AppCompatActivity() {
             externalNavBar.visibility = View.GONE
         } else {
             val host = try { Uri.parse(url).host?.lowercase() } catch (_: Throwable) { null }
-            externalDomainText.text = host ?: "In-App View"
+            externalDomainText.text = host ?: "External Page"
+            externalSubText.text = if (isPaymentGatewayHost(host)) "Secured Payment Checkout" else "In-App Browser"
             externalNavBar.visibility = View.VISIBLE
         }
     }
@@ -674,6 +873,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 swipeRefresh.isRefreshing = false
+                dismissSplash()
                 super.onPageCommitVisible(view, url)
             }
 
@@ -688,6 +888,7 @@ class MainActivity : AppCompatActivity() {
                 swipeRefresh.isEnabled = trusted || !activePaymentFlow
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
+                dismissSplash()
                 CookieManager.getInstance().flush()
                 if (isStandaloneMode && trusted && view != null) {
                     view.evaluateJavascript(
@@ -708,6 +909,7 @@ class MainActivity : AppCompatActivity() {
                     swipeRefresh.isEnabled = true
                     swipeRefresh.isRefreshing = false
                     progressBar.visibility = View.GONE
+                    dismissSplash()
                     errorDetailText.text = error?.description?.toString()
                         ?: "Check your internet connection and try again."
                     errorOverlay.visibility = View.VISIBLE
@@ -721,7 +923,8 @@ class MainActivity : AppCompatActivity() {
                 swipeRefresh.isEnabled = true
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
-                errorDetailText.text = "Display renderer restarted. Tap Retry to reload."
+                dismissSplash()
+                errorDetailText.text = "Display renderer restarted. Tap Retry Connection to reload."
                 errorOverlay.visibility = View.VISIBLE
                 return true
             }

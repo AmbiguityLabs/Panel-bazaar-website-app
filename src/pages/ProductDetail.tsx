@@ -336,11 +336,11 @@ export default function ProductDetail() {
           {/* LEFT — Media + Description/Setup Tabs + App Download Button */}
           <div className="lg:col-span-7 flex flex-col gap-4">
             <div
+              className="overflow-hidden"
               style={{
                 background: 'var(--card-bg)',
                 border: '1px solid var(--card-border)',
-                borderRadius: 12,
-                overflow: 'hidden',
+                borderRadius: 16,
               }}
             >
               <div style={{ aspectRatio: '16/10', background: 'var(--bg-2)' }}>
@@ -388,52 +388,51 @@ export default function ProductDetail() {
 
             {/* Description, Attached Resources & Structured Tutorial */}
             {hasDescriptionBlock && (
-              <div className="glass-card--static p-5">
+              <div className="glass-card--static p-4 sm:p-5">
                 {hasTutorialTab ? (
                   <div
-                    className="flex items-center gap-1.5 pb-3 mb-3.5 overflow-x-auto scrollbar-none"
+                    className="flex items-center gap-2 pb-3.5 mb-4 overflow-x-auto scrollbar-none"
                     style={{ borderBottom: '1px solid var(--line)' }}
                   >
                     <button
                       type="button"
                       onClick={() => setDescTab('description')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
                       style={{
                         background: descTab === 'description' ? 'var(--accent-s)' : 'transparent',
                         color: descTab === 'description' ? 'var(--accent)' : 'var(--text-mute)',
                         border: descTab === 'description' ? '1px solid var(--accent-g)' : '1px solid transparent',
                       }}
                     >
-                      <FileText size={13} />
+                      <FileText size={14} />
                       {t.description}
                     </button>
                     <button
                       type="button"
                       onClick={() => setDescTab('tutorial')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap"
                       style={{
                         background: descTab === 'tutorial' ? 'var(--accent-s)' : 'transparent',
                         color: descTab === 'tutorial' ? 'var(--accent)' : 'var(--text-mute)',
                         border: descTab === 'tutorial' ? '1px solid var(--accent-g)' : '1px solid transparent',
                       }}
                     >
-                      <BookOpen size={13} />
+                      <BookOpen size={14} />
                       <span>{isBn ? 'টিউটোরিয়াল ও গাইড' : 'Tutorial & Setup'}</span>
                       {tutorialSteps.length > 0 && (
                         <span
-                          className="font-mono text-[10px] px-1.5 py-0.2 rounded-md"
+                          className="font-mono text-[11px] tabular-nums"
                           style={{
-                            background: 'var(--bg-2)',
                             color: descTab === 'tutorial' ? 'var(--accent)' : 'var(--text-mute)',
                           }}
                         >
-                          {tutorialSteps.length}
+                          · {tutorialSteps.length}
                         </span>
                       )}
                     </button>
                   </div>
                 ) : (
-                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.65rem' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text)', marginBottom: '0.65rem' }}>
                     {t.description}
                   </div>
                 )}
@@ -803,8 +802,8 @@ export default function ProductDetail() {
             )}
           </div>
 
-          {/* RIGHT — Purchase Column */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
+          {/* RIGHT — Sticky Purchase Column */}
+          <div className="lg:col-span-5 lg:sticky lg:top-20 flex flex-col gap-4">
             <div className="glass-card--static p-5">
               {product.category && (
                 <div style={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--text-mute)', marginBottom: '0.35rem' }}>
