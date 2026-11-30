@@ -11,6 +11,8 @@ import {
   Copy,
   Check,
   Edit2,
+  Eye,
+  EyeOff,
   Plus,
   X,
   ArrowUpRight,
@@ -23,6 +25,7 @@ import {
   formatDurationShort,
   getDurationSearchTokens,
 } from '../utils/duration';
+import { getMaskedStockSecret } from '../utils/maskSecret';
 import type {
   Announcement,
   Category,
@@ -125,6 +128,7 @@ export default function AdminUnifiedSearch({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -143,7 +147,10 @@ export default function AdminUnifiedSearch({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setRevealedIds({});
+      return;
+    }
     const onOutside = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -240,10 +247,11 @@ export default function AdminUnifiedSearch({
         stk.item_type === 'key' || stk.item_type === 'custom'
           ? stk.key_value || ''
           : `${stk.username || ''}:${stk.password || ''}`;
+      const maskedTitle = getMaskedStockSecret(stk);
       entries.push({
         id: `stk:${stk.id}`,
         kind: 'stock',
-        title: secretVal || `${stk.item_type} #${String(stk.id).slice(0, 6)}`,
+        title: maskedTitle,
         subtitle: `${catName} · ${prodName} · ${durShort}`,
         meta: stk.is_sold
           ? isBn
@@ -258,7 +266,7 @@ export default function AdminUnifiedSearch({
           stk.is_sold ? 'sold' : 'free available unsold'
         } key credential stock`,
         scoreBoost: 3,
-        raw: { ...stk, secretVal },
+        raw: { ...stk, secretVal, maskedTitle, prodName },
       });
     }
 
@@ -576,10 +584,14 @@ export default function AdminUnifiedSearch({
                       >
                         <div className="flex items-start sm:items-center gap-1.5 min-w-0">
                           <span
-                            className="text-xs sm:text-[13px] font-semibold line-clamp-2 sm:truncate min-w-0"
+                            className={`text-xs sm:text-[13px] font-semibold line-clamp-2 sm:truncate min-w-0 ${entry.kind === 'stock' ? 'font-mono' : ''}`}
                             style={{ color: 'var(--text)' }}
                           >
-                            {highlightMatch(entry.title, query)}
+                            {entry.kind === 'stock'
+                              ? revealedIds[entry.id]
+                                ? entry.raw.secretVal || entry.title
+                                : entry.raw.maskedTitle || entry.title
+                              : highlightMatch(entry.title, query)}
                           </span>
                           {entry.badgeText && (
                             <span
@@ -712,6 +724,25 @@ export default function AdminUnifiedSearch({
                         <>
                           <button
                             type="button"
+                            onClick={() =>
+                              setRevealedIds((prev) => ({
+                                ...prev,
+                                [entry.id]: !prev[entry.id],
+                              }))
+                            }
+                            title={revealedIds[entry.id] ? 'Hide' : 'Reveal'}
+                            aria-label={revealedIds[entry.id] ? 'Hide secret' : 'Reveal secret'}
+                            className="w-7 h-7 rounded flex items-center justify-center cursor-pointer"
+                            style={{
+                              background: revealedIds[entry.id] ? 'rgba(245,158,11,0.12)' : 'var(--glass)',
+                              border: '1px solid var(--line)',
+                              color: revealedIds[entry.id] ? '#f59e0b' : 'var(--text-dim)',
+                            }}
+                          >
+                            {revealedIds[entry.id] ? <EyeOff size={12} /> : <Eye size={12} />}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleCopy(entry.id, entry.raw.secretVal || '')}
                             title="Copy"
                             className="w-7 h-7 rounded flex items-center justify-center cursor-pointer"
@@ -726,7 +757,7 @@ export default function AdminUnifiedSearch({
                           <button
                             type="button"
                             onClick={() => {
-                              onNavigateTab('stock', { search: entry.raw.secretVal || '' });
+                              onNavigateTab('stock', { search: entry.raw.prodName || '' });
                               setOpen(false);
                             }}
                             title="Open in Stock"

@@ -50,15 +50,20 @@ import {
   Wrench,
   FolderTree,
   ChevronRight,
+  ChevronDown,
   Smartphone,
   Link2,
   Send,
   Radio,
+  Eye,
+  EyeOff,
+  ShieldCheck,
 } from 'lucide-react';
 import { useNotificationBadge, emitNotificationsUpdated } from '../hooks/useNotificationBadge';
 import AdminUnifiedSearch from '../components/AdminUnifiedSearch';
 import AdminCatalogManager, { type UploadedResourceResult } from '../components/AdminCatalogManager';
 import { formatMissingMigrationError, isSafeActionUrl } from '../utils/maintenance';
+import { getMaskedStockSecret, getRawStockSecret } from '../utils/maskSecret';
 import {
   type DurationUnit,
   encodeCompatDays,
@@ -271,7 +276,21 @@ export default function AdminDashboard() {
   const [stockSearch, setStockSearch] = useState('');
   const [stockPkgFilter, setStockPkgFilter] = useState('all');
   const [stockStatusFilter, setStockStatusFilter] = useState<'all' | 'free' | 'sold'>('all');
+  const [stockTypeFilter, setStockTypeFilter] = useState<'all' | 'key' | 'credentials' | 'custom'>('all');
+  const [stockViewMode, setStockViewMode] = useState<'grouped' | 'list'>('grouped');
+  const [revealedStockIds, setRevealedStockIds] = useState<Record<string, boolean>>({});
+  const [revealAllStock, setRevealAllStock] = useState(false);
+  const [selectedStockIds, setSelectedStockIds] = useState<string[]>([]);
+  const [expandedStockGroups, setExpandedStockGroups] = useState<Record<string, boolean>>({});
   const [copiedStockId, setCopiedStockId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'stock') {
+      setRevealedStockIds({});
+      setRevealAllStock(false);
+      setSelectedStockIds([]);
+    }
+  }, [activeTab]);
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | 'completed' | 'pending' | 'cancelled'>('all');
@@ -337,6 +356,7 @@ export default function AdminDashboard() {
   const [skPass, setSkPass] = useState('');
   const [skBulk, setSkBulk] = useState('');
   const [skBulkMode, setSkBulkMode] = useState(false);
+  const [showModalSecret, setShowModalSecret] = useState(false);
 
   // Announcement & Server Push modal
   const [showAnn, setShowAnn] = useState(false);
@@ -723,19 +743,73 @@ export default function AdminDashboard() {
   // Filtered datasets
 
   const filteredStock = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
     return stockItems.filter((s) => {
-      const val = s.item_type === 'key' ? s.key_value || '' : `${s.username || ''} ${s.password || ''} ${s.key_value || ''}`;
+      const val = getRawStockSecret(s);
+      const prodName = s.packages?.products?.name || '';
+      const durLabel = formatDurationFull(s.packages, false);
       const matchSearch =
-        !stockSearch.trim() ||
-        val.toLowerCase().includes(stockSearch.toLowerCase()) ||
-        (s.packages?.products?.name || '').toLowerCase().includes(stockSearch.toLowerCase());
+        !q ||
+        val.toLowerCase().includes(q) ||
+        prodName.toLowerCase().includes(q) ||
+        durLabel.toLowerCase().includes(q) ||
+        String(s.item_type || '').toLowerCase().includes(q);
       const matchPkg = stockPkgFilter === 'all' || s.package_id === stockPkgFilter;
       const matchStatus =
         stockStatusFilter === 'all' ||
         (stockStatusFilter === 'free' ? !s.is_sold : s.is_sold);
-      return matchSearch && matchPkg && matchStatus;
+      const matchType = stockTypeFilter === 'all' || s.item_type === stockTypeFilter;
+      return matchSearch && matchPkg && matchStatus && matchType;
     });
-  }, [stockItems, stockSearch, stockPkgFilter, stockStatusFilter]);
+  }, [stockItems, stockSearch, stockPkgFilter, stockStatusFilter, stockTypeFilter]);
+
+  const stockHealthStats = useMemo(() => {
+    const activePkgs = packages.filter((pk) => pk.is_active);
+    const outOfStockCount = activePkgs.filter((pk) => (stockCountByPkg[pk.id] || 0) === 0).length;
+    const lowStockCount = activePkgs.filter((pk) => {
+      const c = stockCountByPkg[pk.id] || 0;
+      return c > 0 && c <= 2;
+    }).length;
+    return { outOfStockCount, lowStockCount };
+  }, [packages, stockCountByPkg]);
+
+  const stockPackageGroups = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
+    const sortedPkgs = sortPackagesByDuration(packages).sort((a, b) => {
+      const pa = products.find((p) => p.id === a.product_id)?.name || '';
+      const pb = products.find((p) => p.id === b.product_id)?.name || '';
+      return pa.localeCompare(pb);
+    });
+
+    return sortedPkgs
+      .map((pk) => {
+        const prod = products.find((p) => p.id === pk.product_id);
+        const items = filteredStock.filter((s) => s.package_id === pk.id);
+        const allForPkg = stockItems.filter((s) => s.package_id === pk.id);
+        const freeCount = allForPkg.filter((s) => !s.is_sold).length;
+        const soldCount = allForPkg.filter((s) => s.is_sold).length;
+        return {
+          pkg: pk,
+          product: prod,
+          items,
+          freeCount,
+          soldCount,
+          totalCount: allForPkg.length,
+        };
+      })
+      .filter((g) => {
+        if (stockPkgFilter !== 'all' && g.pkg.id !== stockPkgFilter) return false;
+        if (q) {
+          const prodMatch = (g.product?.name || '').toLowerCase().includes(q);
+          const durMatch = formatDurationFull(g.pkg, false).toLowerCase().includes(q);
+          return prodMatch || durMatch || g.items.length > 0;
+        }
+        if (stockStatusFilter === 'sold' || stockTypeFilter !== 'all') {
+          return g.items.length > 0;
+        }
+        return true;
+      });
+  }, [packages, products, filteredStock, stockItems, stockPkgFilter, stockSearch, stockStatusFilter, stockTypeFilter]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -1287,16 +1361,68 @@ export default function AdminDashboard() {
         if (!data || data.length === 0) {
           throw new Error('Permission denied or item not found (0 rows deleted).');
         }
+        setSelectedStockIds((prev) => prev.filter((x) => x !== id));
         showSuccess('Deleted');
         setReload((r) => r + 1);
       },
     });
   };
 
+  const bulkDeleteSelectedStock = () => {
+    const validUnsoldIds = selectedStockIds.filter((id) => {
+      const item = stockItems.find((s) => s.id === id);
+      return item && !item.is_sold;
+    });
+    if (!validUnsoldIds.length) return;
+    setConfirmDialog({
+      title: isBn ? `${validUnsoldIds.length}টি স্টক ডিলিট করুন` : `Delete ${validUnsoldIds.length} Stock Items`,
+      message: isBn
+        ? `নির্বাচিত ${validUnsoldIds.length}টি অবিক্রিত স্টক আইটেম স্থায়ীভাবে ডিলিট হবে।`
+        : `Permanently delete ${validUnsoldIds.length} selected unsold stock item(s)?`,
+      confirmLabel: isBn ? 'সব ডিলিট করুন' : 'Delete Selected',
+      onConfirm: async () => {
+        const { data, error } = await supabase
+          .from('stock_items')
+          .delete()
+          .in('id', validUnsoldIds)
+          .select('id');
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Permission denied or items not found.');
+        }
+        setSelectedStockIds([]);
+        showSuccess(isBn ? `${data.length}টি ডিলিট হয়েছে` : `${data.length} items deleted`);
+        setReload((r) => r + 1);
+      },
+    });
+  };
+
+  const isStockRevealed = (id: string) => revealAllStock || Boolean(revealedStockIds[id]);
+
+  const toggleRevealStock = (id: string) => {
+    if (revealAllStock) {
+      // Switch to per-item mode keeping all other visible items revealed except this one
+      const next: Record<string, boolean> = {};
+      filteredStock.forEach((s) => {
+        if (s.id !== id) next[s.id] = true;
+      });
+      setRevealAllStock(false);
+      setRevealedStockIds(next);
+      return;
+    }
+    setRevealedStockIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleSelectStock = (id: string) => {
+    setSelectedStockIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
   const copyStockValue = (id: string, val: string) => {
     navigator.clipboard.writeText(val);
     setCopiedStockId(id);
-    showSuccess('Copied to clipboard');
+    showSuccess(isBn ? 'ক্লিপবোর্ডে কপি হয়েছে' : 'Copied to clipboard');
     setTimeout(() => setCopiedStockId(null), 1500);
   };
 
@@ -2631,9 +2757,175 @@ export default function AdminDashboard() {
               {/* ── STOCK VAULT ── */}
               {activeTab === 'stock' && (
                 <div className="flex flex-col gap-4">
+                  {/* Vault KPI Summary */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setStockStatusFilter('free')}
+                      className="text-left p-3.5 rounded-xl cursor-pointer transition-colors"
+                      style={{
+                        background: 'var(--bg-1)',
+                        border: stockStatusFilter === 'free' ? '1px solid var(--accent-g)' : '1px solid var(--line)',
+                      }}
+                    >
+                      <div className="text-[11px] font-medium" style={{ color: 'var(--text-mute)' }}>
+                        {isBn ? 'বিক্রির জন্য আছে' : 'Available Stock'}
+                      </div>
+                      <div className="text-xl font-bold font-mono tabular-nums mt-0.5" style={{ color: 'var(--accent)' }}>
+                        {stats.available}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStockStatusFilter('sold')}
+                      className="text-left p-3.5 rounded-xl cursor-pointer transition-colors"
+                      style={{
+                        background: 'var(--bg-1)',
+                        border: stockStatusFilter === 'sold' ? '1px solid var(--line-2)' : '1px solid var(--line)',
+                      }}
+                    >
+                      <div className="text-[11px] font-medium" style={{ color: 'var(--text-mute)' }}>
+                        {isBn ? 'বিক্রি সম্পন্ন' : 'Sold Items'}
+                      </div>
+                      <div className="text-xl font-bold font-mono tabular-nums mt-0.5" style={{ color: 'var(--text)' }}>
+                        {stats.sold}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStockViewMode('grouped');
+                        setStockStatusFilter('all');
+                        setStockPkgFilter('all');
+                      }}
+                      className="text-left p-3.5 rounded-xl cursor-pointer transition-colors"
+                      style={{
+                        background: 'var(--bg-1)',
+                        border:
+                          stockHealthStats.outOfStockCount > 0
+                            ? '1px solid rgba(239,68,68,0.28)'
+                            : '1px solid var(--line)',
+                      }}
+                    >
+                      <div className="text-[11px] font-medium" style={{ color: 'var(--text-mute)' }}>
+                        {isBn ? 'স্টক শূন্য প্যাকেজ' : 'Empty Packages'}
+                      </div>
+                      <div
+                        className="text-xl font-bold font-mono tabular-nums mt-0.5"
+                        style={{ color: stockHealthStats.outOfStockCount > 0 ? '#ef4444' : 'var(--text-dim)' }}
+                      >
+                        {stockHealthStats.outOfStockCount}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStockViewMode('grouped');
+                        setStockStatusFilter('all');
+                        setStockPkgFilter('all');
+                      }}
+                      className="text-left p-3.5 rounded-xl cursor-pointer transition-colors"
+                      style={{
+                        background: 'var(--bg-1)',
+                        border:
+                          stockHealthStats.lowStockCount > 0
+                            ? '1px solid rgba(245,158,11,0.28)'
+                            : '1px solid var(--line)',
+                      }}
+                    >
+                      <div className="text-[11px] font-medium" style={{ color: 'var(--text-mute)' }}>
+                        {isBn ? 'লো স্টক (≤২)' : 'Low Stock (≤2)'}
+                      </div>
+                      <div
+                        className="text-xl font-bold font-mono tabular-nums mt-0.5"
+                        style={{ color: stockHealthStats.lowStockCount > 0 ? '#f59e0b' : 'var(--text-dim)' }}
+                      >
+                        {stockHealthStats.lowStockCount}
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Privacy Guard & View Switcher Bar */}
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl"
+                    style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ShieldCheck size={15} color="var(--accent)" className="shrink-0" />
+                      <span className="text-xs font-medium" style={{ color: 'var(--text-dim)' }}>
+                        {revealAllStock
+                          ? isBn
+                            ? 'সতর্কতা: সব কী ও পাসওয়ার্ড এখন দৃশ্যমান'
+                            : 'Warning: All keys & credentials are currently revealed'
+                          : isBn
+                            ? 'নিরাপত্তার জন্য সব কী ডিফল্টভাবে হাইড (*) করা আছে'
+                            : 'Vault privacy active — secrets are masked (*) by default'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (revealAllStock) {
+                            setRevealAllStock(false);
+                            setRevealedStockIds({});
+                          } else {
+                            setRevealAllStock(true);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                        style={{
+                          background: revealAllStock ? 'rgba(245,158,11,0.14)' : 'var(--glass)',
+                          border: `1px solid ${revealAllStock ? 'rgba(245,158,11,0.35)' : 'var(--line-2)'}`,
+                          color: revealAllStock ? '#f59e0b' : 'var(--text-dim)',
+                        }}
+                      >
+                        {revealAllStock ? <EyeOff size={13} /> : <Eye size={13} />}
+                        {revealAllStock
+                          ? isBn
+                            ? 'সব হাইড করুন'
+                            : 'Hide All'
+                          : isBn
+                            ? 'সব দেখুন'
+                            : 'Reveal All'}
+                      </button>
+
+                      <div
+                        className="flex items-center p-0.5 rounded-lg"
+                        style={{ background: 'var(--bg-2)', border: '1px solid var(--line)' }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setStockViewMode('grouped')}
+                          className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer"
+                          style={{
+                            background: stockViewMode === 'grouped' ? 'var(--bg-1)' : 'transparent',
+                            color: stockViewMode === 'grouped' ? 'var(--text)' : 'var(--text-mute)',
+                            border: 'none',
+                          }}
+                        >
+                          {isBn ? 'প্যাকেজ অনুযায়ী' : 'By Package'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStockViewMode('list')}
+                          className="px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer"
+                          style={{
+                            background: stockViewMode === 'list' ? 'var(--bg-1)' : 'transparent',
+                            color: stockViewMode === 'list' ? 'var(--text)' : 'var(--text-mute)',
+                            border: 'none',
+                          }}
+                        >
+                          {isBn ? 'সব তালিকা' : 'All Items'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Toolbar */}
                   <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
-                    <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
+                    <div className="relative w-full sm:flex-1 sm:min-w-[190px]">
                       <Search
                         size={14}
                         className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -2643,6 +2935,7 @@ export default function AdminDashboard() {
                         type="search"
                         value={stockSearch}
                         onChange={(e) => setStockSearch(e.target.value)}
+                        placeholder={isBn ? 'প্রোডাক্ট বা কী খুঁজুন…' : 'Search product, package, or key…'}
                         aria-label="Search stock"
                         style={{ ...inputStyle, paddingLeft: '2.1rem' }}
                       />
@@ -2650,7 +2943,7 @@ export default function AdminDashboard() {
                     <select
                       value={stockPkgFilter}
                       onChange={(e) => setStockPkgFilter(e.target.value)}
-                      className="w-full sm:w-auto sm:min-w-[180px]"
+                      className="w-full sm:w-auto sm:min-w-[175px]"
                       style={inputStyle}
                     >
                       <option value="all">{isBn ? 'সব প্যাকেজ' : 'All Packages'}</option>
@@ -2662,6 +2955,18 @@ export default function AdminDashboard() {
                           </option>
                         );
                       })}
+                    </select>
+                    <select
+                      value={stockTypeFilter}
+                      onChange={(e) => setStockTypeFilter(e.target.value as any)}
+                      className="w-full sm:w-auto sm:min-w-[130px]"
+                      style={inputStyle}
+                      aria-label="Filter stock type"
+                    >
+                      <option value="all">{isBn ? 'সব ধরন' : 'All Types'}</option>
+                      <option value="key">License Key</option>
+                      <option value="credentials">Credentials</option>
+                      <option value="custom">Custom</option>
                     </select>
                     <div
                       className="flex items-center p-1 rounded-lg gap-0.5 overflow-x-auto scrollbar-none w-full sm:w-auto"
@@ -2688,169 +2993,538 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  {/* Stock Cards / Table */}
-                  <div
-                    className="rounded-xl overflow-hidden"
-                    style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
-                  >
-                    {filteredStock.length === 0 ? (
-                      <div className="p-10 text-center">
-                        <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-mute)' }}>
-                          {isBn ? 'কোনো স্টক আইটেম পাওয়া যায়নি।' : 'No matching stock items.'}
-                        </p>
-                        <button onClick={() => openAddStock()} className="btn-accent text-xs py-2 px-4">
-                          <Plus size={13} /> {isBn ? 'স্টক যোগ করুন' : 'Add Stock'}
+                  {/* Bulk Selection Bar */}
+                  {selectedStockIds.length > 0 && (
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl"
+                      style={{
+                        background: 'rgba(239,68,68,0.08)',
+                        border: '1px solid rgba(239,68,68,0.24)',
+                      }}
+                    >
+                      <span className="text-xs font-semibold" style={{ color: '#ef4444' }}>
+                        {isBn
+                          ? `${selectedStockIds.length}টি আইটেম নির্বাচিত`
+                          : `${selectedStockIds.length} item(s) selected`}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStockIds([])}
+                          className="px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer"
+                          style={{
+                            background: 'var(--bg-1)',
+                            border: '1px solid var(--line-2)',
+                            color: 'var(--text-dim)',
+                          }}
+                        >
+                          {isBn ? 'বাতিল' : 'Clear'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={bulkDeleteSelectedStock}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer"
+                          style={{
+                            background: '#ef4444',
+                            border: 'none',
+                            color: '#fff',
+                          }}
+                        >
+                          <Trash2 size={12} />
+                          {isBn ? 'নির্বাচিত ডিলিট' : 'Delete Selected'}
                         </button>
                       </div>
-                    ) : (
-                      <>
-                        {/* Mobile Stock Cards */}
-                        <div className="md:hidden divide-y" style={{ borderColor: 'var(--line)' }}>
-                          {filteredStock.slice(0, 100).map((s: any) => {
-                            const val =
-                              s.item_type === 'key'
-                                ? s.key_value
-                                : s.username
-                                  ? `${s.username} / ${s.password}`
-                                  : s.key_value;
-                            const isCopied = copiedStockId === s.id;
-                            return (
-                              <div
-                                key={s.id}
-                                className="p-3.5 flex flex-col gap-2.5"
-                                style={{ borderBottom: '1px solid var(--line)' }}
-                              >
-                                <div className="flex items-start justify-between gap-2">
+                    </div>
+                  )}
+
+                  {/* Grouped By Package View */}
+                  {stockViewMode === 'grouped' ? (
+                    <div className="flex flex-col gap-3">
+                      {stockPackageGroups.length === 0 ? (
+                        <div
+                          className="rounded-xl p-10 text-center"
+                          style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                        >
+                          <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-mute)' }}>
+                            {isBn ? 'কোনো প্যাকেজ বা স্টক পাওয়া যায়নি।' : 'No matching packages or stock items.'}
+                          </p>
+                          <button onClick={() => openAddStock()} className="btn-accent text-xs py-2 px-4">
+                            <Plus size={13} /> {isBn ? 'স্টক যোগ করুন' : 'Add Stock'}
+                          </button>
+                        </div>
+                      ) : (
+                        stockPackageGroups.map((group) => {
+                          const isExpanded = Boolean(expandedStockGroups[group.pkg.id] || stockSearch.trim());
+                          const dotColor =
+                            group.freeCount === 0
+                              ? '#ef4444'
+                              : group.freeCount <= 2
+                                ? '#f59e0b'
+                                : 'var(--accent)';
+                          return (
+                            <div
+                              key={group.pkg.id}
+                              className="rounded-xl overflow-hidden"
+                              style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                            >
+                              {/* Package Header */}
+                              <div className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedStockGroups((prev) => ({
+                                      ...prev,
+                                      [group.pkg.id]: !isExpanded,
+                                    }))
+                                  }
+                                  className="flex items-center gap-2.5 text-left min-w-0 flex-1 bg-transparent border-0 p-0 cursor-pointer"
+                                >
+                                  <span
+                                    style={{
+                                      width: 8,
+                                      height: 8,
+                                      borderRadius: 999,
+                                      background: dotColor,
+                                      flexShrink: 0,
+                                    }}
+                                  />
                                   <div className="min-w-0">
-                                    <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
-                                      {s.packages?.products?.name || '—'} · {formatDurationShort(s.packages)}
+                                    <div className="text-sm font-semibold truncate" style={{ color: 'var(--text)' }}>
+                                      {group.product?.name || 'Product'} · {formatDurationFull(group.pkg, isBn)}
                                     </div>
-                                    <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-mute)' }}>
-                                      {s.item_type}
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs mt-0.5 font-mono" style={{ color: 'var(--text-mute)' }}>
+                                      <span>৳{Number(group.pkg.price).toLocaleString()}</span>
+                                      <span style={{ color: dotColor, fontWeight: 600 }}>
+                                        {isBn ? `স্টক: ${group.freeCount}` : `${group.freeCount} available`}
+                                      </span>
+                                      <span>
+                                        {isBn ? `বিক্রিত: ${group.soldCount}` : `${group.soldCount} sold`}
+                                      </span>
                                     </div>
                                   </div>
-                                  <span
-                                    className="text-xs font-medium shrink-0"
-                                    style={{ color: s.is_sold ? '#dc2626' : '#16a34a' }}
-                                  >
-                                    {s.is_sold ? 'Sold' : 'Available'}
-                                  </span>
-                                </div>
-                                <div
-                                  className="px-2.5 py-2 rounded-lg font-mono text-xs break-all"
-                                  style={{ background: 'var(--code-bg)', border: '1px solid var(--code-border)', color: 'var(--accent)' }}
-                                >
-                                  {val}
-                                </div>
-                                <div className="flex items-center gap-2">
+                                </button>
+
+                                <div className="flex items-center gap-2 shrink-0">
                                   <button
-                                    onClick={() => copyStockValue(s.id, val || '')}
-                                    className="flex-1 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                                    type="button"
+                                    onClick={() => openAddStock(group.pkg.id, true)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
                                     style={{
-                                      background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
-                                      border: '1px solid var(--line-2)',
-                                      color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
+                                      background: 'var(--accent-s)',
+                                      border: '1px solid var(--accent-g)',
+                                      color: 'var(--accent)',
                                     }}
                                   >
-                                    {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                                    {isCopied ? 'Copied' : 'Copy'}
+                                    <Plus size={13} />
+                                    {isBn ? 'স্টক যোগ' : 'Add'}
                                   </button>
-                                  {!s.is_sold && (
-                                    <button
-                                      onClick={() => delStock(s.id)}
-                                      aria-label="Delete stock"
-                                      className="w-9 min-h-[36px] rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedStockGroups((prev) => ({
+                                        ...prev,
+                                        [group.pkg.id]: !isExpanded,
+                                      }))
+                                    }
+                                    aria-label={isExpanded ? 'Collapse package stock' : 'Expand package stock'}
+                                    className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                                    style={{
+                                      background: 'var(--glass)',
+                                      border: '1px solid var(--line-2)',
+                                      color: 'var(--text-dim)',
+                                    }}
+                                  >
+                                    <ChevronDown
+                                      size={14}
                                       style={{
-                                        background: 'rgba(239,68,68,0.08)',
-                                        border: '1px solid rgba(239,68,68,0.2)',
-                                        color: '#ef4444',
+                                        transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                        transition: 'transform 150ms ease',
                                       }}
-                                    >
-                                      <Trash2 size={14} />
-                                    </button>
-                                  )}
+                                    />
+                                  </button>
                                 </div>
                               </div>
-                            );
-                          })}
-                        </div>
 
-                        {/* Desktop Stock Table */}
-                        <div className="hidden md:block table-wrap">
-                          <table className="lumen-table">
-                            <thead>
-                              <tr>
-                                <th>Credential / Key</th>
-                                <th>Product · Package</th>
-                                <th>Type</th>
-                                <th>Status</th>
-                                <th style={{ textAlign: 'right' }}>Actions</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {filteredStock.slice(0, 100).map((s: any) => {
-                                const val =
-                                  s.item_type === 'key'
-                                    ? s.key_value
-                                    : s.username
-                                      ? `${s.username} / ${s.password}`
-                                      : s.key_value;
-                                const isCopied = copiedStockId === s.id;
-                                return (
-                                  <tr key={s.id}>
-                                    <td className="font-mono text-xs" style={{ color: 'var(--accent)' }}>
-                                      <span className="truncate block max-w-[260px]">{val}</span>
-                                    </td>
-                                    <td className="text-xs">
-                                      {s.packages?.products?.name || '—'} · {formatDurationShort(s.packages)}
-                                    </td>
-                                    <td className="font-mono text-xs" style={{ color: 'var(--text-mute)' }}>
-                                      {s.item_type}
-                                    </td>
-                                    <td className="text-xs font-medium">
-                                      <span style={{ color: s.is_sold ? '#dc2626' : '#16a34a' }}>
-                                        {s.is_sold ? 'Sold' : 'Available'}
+                              {/* Expanded Items inside Package */}
+                              {isExpanded && (
+                                <div style={{ borderTop: '1px solid var(--line)' }}>
+                                  {group.items.length === 0 ? (
+                                    <div className="px-4 py-4 flex items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-mute)' }}>
+                                      <span>
+                                        {isBn
+                                          ? 'এই ফিল্টারে কোনো আইটেম নেই।'
+                                          : 'No items in this package match the current filter.'}
                                       </span>
-                                    </td>
-                                    <td>
-                                      <div className="flex items-center justify-end gap-1.5">
-                                        <button
-                                          onClick={() => copyStockValue(s.id, val || '')}
-                                          className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer"
-                                          style={{
-                                            background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
-                                            border: '1px solid var(--line-2)',
-                                            color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
-                                          }}
-                                          title="Copy"
-                                        >
-                                          {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                                        </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openAddStock(group.pkg.id, true)}
+                                        className="text-xs font-semibold bg-transparent border-0 cursor-pointer"
+                                        style={{ color: 'var(--accent)' }}
+                                      >
+                                        + {isBn ? 'বাল্ক যোগ করুন' : 'Bulk Insert'}
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="divide-y" style={{ borderColor: 'var(--line)' }}>
+                                      {group.items.slice(0, 100).map((s: any) => {
+                                        const rawVal = getRawStockSecret(s);
+                                        const maskedVal = getMaskedStockSecret(s);
+                                        const revealed = isStockRevealed(s.id);
+                                        const isCopied = copiedStockId === s.id;
+                                        const isSelected = selectedStockIds.includes(s.id);
+                                        return (
+                                          <div
+                                            key={s.id}
+                                            className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                            style={{ borderBottom: '1px solid var(--line)' }}
+                                          >
+                                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                              {!s.is_sold ? (
+                                                <input
+                                                  type="checkbox"
+                                                  checked={isSelected}
+                                                  onChange={() => toggleSelectStock(s.id)}
+                                                  aria-label="Select stock item"
+                                                  style={{ accentColor: 'var(--accent)', cursor: 'pointer', flexShrink: 0 }}
+                                                />
+                                              ) : (
+                                                <span className="w-3.5 shrink-0" />
+                                              )}
+                                              <div
+                                                className="px-2.5 py-1.5 rounded-lg font-mono text-xs break-all flex-1 min-w-0"
+                                                style={{
+                                                  background: 'var(--code-bg)',
+                                                  border: `1px solid ${revealed ? 'rgba(245,158,11,0.35)' : 'var(--code-border)'}`,
+                                                  color: revealed ? '#fbbf24' : 'var(--text-mute)',
+                                                  letterSpacing: revealed ? 'normal' : '0.08em',
+                                                }}
+                                              >
+                                                {revealed ? rawVal || '—' : maskedVal}
+                                              </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-6 sm:pl-0">
+                                              <div className="flex items-center gap-2 text-[11px]">
+                                                <span
+                                                  className="px-2 py-0.5 rounded font-mono uppercase"
+                                                  style={{ background: 'var(--bg-2)', color: 'var(--text-mute)' }}
+                                                >
+                                                  {s.item_type}
+                                                </span>
+                                                <span
+                                                  className="font-semibold"
+                                                  style={{ color: s.is_sold ? '#ef4444' : '#10b981' }}
+                                                >
+                                                  {s.is_sold ? (isBn ? 'বিক্রিত' : 'Sold') : isBn ? 'উপলব্ধ' : 'Available'}
+                                                </span>
+                                              </div>
+
+                                              <div className="flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => toggleRevealStock(s.id)}
+                                                  title={revealed ? 'Hide' : 'Reveal'}
+                                                  aria-label={revealed ? 'Hide secret' : 'Reveal secret'}
+                                                  className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                                                  style={{
+                                                    background: revealed ? 'rgba(245,158,11,0.12)' : 'var(--glass)',
+                                                    border: '1px solid var(--line-2)',
+                                                    color: revealed ? '#f59e0b' : 'var(--text-dim)',
+                                                  }}
+                                                >
+                                                  {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => copyStockValue(s.id, rawVal)}
+                                                  title="Copy"
+                                                  aria-label="Copy secret"
+                                                  className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                                                  style={{
+                                                    background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
+                                                    border: '1px solid var(--line-2)',
+                                                    color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
+                                                  }}
+                                                >
+                                                  {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                                                </button>
+                                                {!s.is_sold && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => delStock(s.id)}
+                                                    title="Delete"
+                                                    aria-label="Delete stock"
+                                                    className="w-8 h-8 rounded-lg flex items-center justify-center cursor-pointer"
+                                                    style={{
+                                                      background: 'rgba(239,68,68,0.08)',
+                                                      border: '1px solid rgba(239,68,68,0.2)',
+                                                      color: '#ef4444',
+                                                    }}
+                                                  >
+                                                    <Trash2 size={13} />
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  ) : (
+                    /* Flat List / Table View */
+                    <div
+                      className="rounded-xl overflow-hidden"
+                      style={{ background: 'var(--bg-1)', border: '1px solid var(--line)' }}
+                    >
+                      {filteredStock.length === 0 ? (
+                        <div className="p-10 text-center">
+                          <p className="text-sm font-medium mb-3" style={{ color: 'var(--text-mute)' }}>
+                            {isBn ? 'কোনো স্টক আইটেম পাওয়া যায়নি।' : 'No matching stock items.'}
+                          </p>
+                          <button onClick={() => openAddStock()} className="btn-accent text-xs py-2 px-4">
+                            <Plus size={13} /> {isBn ? 'স্টক যোগ করুন' : 'Add Stock'}
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          {/* Mobile Stock Cards */}
+                          <div className="md:hidden divide-y" style={{ borderColor: 'var(--line)' }}>
+                            {filteredStock.slice(0, 100).map((s: any) => {
+                              const rawVal = getRawStockSecret(s);
+                              const maskedVal = getMaskedStockSecret(s);
+                              const revealed = isStockRevealed(s.id);
+                              const isCopied = copiedStockId === s.id;
+                              const isSelected = selectedStockIds.includes(s.id);
+                              return (
+                                <div
+                                  key={s.id}
+                                  className="p-3.5 flex flex-col gap-2.5"
+                                  style={{ borderBottom: '1px solid var(--line)' }}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {!s.is_sold && (
+                                        <input
+                                          type="checkbox"
+                                          checked={isSelected}
+                                          onChange={() => toggleSelectStock(s.id)}
+                                          aria-label="Select stock item"
+                                          style={{ accentColor: 'var(--accent)', cursor: 'pointer', flexShrink: 0 }}
+                                        />
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                                          {s.packages?.products?.name || '—'} · {formatDurationShort(s.packages)}
+                                        </div>
+                                        <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-mute)' }}>
+                                          {s.item_type}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <span
+                                      className="text-xs font-medium shrink-0"
+                                      style={{ color: s.is_sold ? '#ef4444' : '#10b981' }}
+                                    >
+                                      {s.is_sold ? (isBn ? 'বিক্রিত' : 'Sold') : isBn ? 'উপলব্ধ' : 'Available'}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="px-2.5 py-2 rounded-lg font-mono text-xs break-all"
+                                    style={{
+                                      background: 'var(--code-bg)',
+                                      border: `1px solid ${revealed ? 'rgba(245,158,11,0.35)' : 'var(--code-border)'}`,
+                                      color: revealed ? '#fbbf24' : 'var(--text-mute)',
+                                      letterSpacing: revealed ? 'normal' : '0.08em',
+                                    }}
+                                  >
+                                    {revealed ? rawVal || '—' : maskedVal}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleRevealStock(s.id)}
+                                      className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                                      style={{
+                                        background: revealed ? 'rgba(245,158,11,0.12)' : 'var(--glass)',
+                                        border: '1px solid var(--line-2)',
+                                        color: revealed ? '#f59e0b' : 'var(--text-dim)',
+                                      }}
+                                    >
+                                      {revealed ? <EyeOff size={13} /> : <Eye size={13} />}
+                                      {revealed ? (isBn ? 'হাইড' : 'Hide') : isBn ? 'দেখুন' : 'Reveal'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyStockValue(s.id, rawVal)}
+                                      className="flex-1 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                                      style={{
+                                        background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
+                                        border: '1px solid var(--line-2)',
+                                        color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
+                                      }}
+                                    >
+                                      {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                                      {isCopied ? (isBn ? 'কপি হয়েছে' : 'Copied') : isBn ? 'কপি' : 'Copy'}
+                                    </button>
+                                    {!s.is_sold && (
+                                      <button
+                                        type="button"
+                                        onClick={() => delStock(s.id)}
+                                        aria-label="Delete stock"
+                                        className="w-9 min-h-[36px] rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+                                        style={{
+                                          background: 'rgba(239,68,68,0.08)',
+                                          border: '1px solid rgba(239,68,68,0.2)',
+                                          color: '#ef4444',
+                                        }}
+                                      >
+                                        <Trash2 size={14} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Desktop Stock Table */}
+                          <div className="hidden md:block table-wrap">
+                            <table className="lumen-table">
+                              <thead>
+                                <tr>
+                                  <th style={{ width: 32 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={
+                                        filteredStock.some((s) => !s.is_sold) &&
+                                        filteredStock
+                                          .filter((s) => !s.is_sold)
+                                          .slice(0, 100)
+                                          .every((s) => selectedStockIds.includes(s.id))
+                                      }
+                                      onChange={(e) => {
+                                        const visibleUnsold = filteredStock
+                                          .filter((s) => !s.is_sold)
+                                          .slice(0, 100)
+                                          .map((s) => s.id);
+                                        setSelectedStockIds(e.target.checked ? visibleUnsold : []);
+                                      }}
+                                      aria-label="Select all visible unsold stock"
+                                      style={{ accentColor: 'var(--accent)', cursor: 'pointer' }}
+                                    />
+                                  </th>
+                                  <th>Product · Package</th>
+                                  <th>Secret (Masked)</th>
+                                  <th>Type</th>
+                                  <th>Status</th>
+                                  <th style={{ textAlign: 'right' }}>Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {filteredStock.slice(0, 100).map((s: any) => {
+                                  const rawVal = getRawStockSecret(s);
+                                  const maskedVal = getMaskedStockSecret(s);
+                                  const revealed = isStockRevealed(s.id);
+                                  const isCopied = copiedStockId === s.id;
+                                  const isSelected = selectedStockIds.includes(s.id);
+                                  return (
+                                    <tr key={s.id}>
+                                      <td>
                                         {!s.is_sold && (
+                                          <input
+                                            type="checkbox"
+                                            checked={isSelected}
+                                            onChange={() => toggleSelectStock(s.id)}
+                                            aria-label="Select stock item"
+                                            style={{ accentColor: 'var(--accent)', cursor: 'pointer' }}
+                                          />
+                                        )}
+                                      </td>
+                                      <td className="text-xs font-medium">
+                                        {s.packages?.products?.name || '—'} · {formatDurationShort(s.packages)}
+                                      </td>
+                                      <td
+                                        className="font-mono text-xs"
+                                        style={{
+                                          color: revealed ? '#fbbf24' : 'var(--text-mute)',
+                                          letterSpacing: revealed ? 'normal' : '0.08em',
+                                        }}
+                                      >
+                                        <span className="truncate block max-w-[260px]">
+                                          {revealed ? rawVal || '—' : maskedVal}
+                                        </span>
+                                      </td>
+                                      <td className="font-mono text-xs" style={{ color: 'var(--text-mute)' }}>
+                                        {s.item_type}
+                                      </td>
+                                      <td className="text-xs font-medium">
+                                        <span style={{ color: s.is_sold ? '#ef4444' : '#10b981' }}>
+                                          {s.is_sold ? 'Sold' : 'Available'}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        <div className="flex items-center justify-end gap-1.5">
                                           <button
-                                            onClick={() => delStock(s.id)}
+                                            type="button"
+                                            onClick={() => toggleRevealStock(s.id)}
                                             className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer"
                                             style={{
-                                              background: 'rgba(239,68,68,0.08)',
-                                              border: '1px solid rgba(239,68,68,0.2)',
-                                              color: '#ef4444',
+                                              background: revealed ? 'rgba(245,158,11,0.12)' : 'var(--glass)',
+                                              border: '1px solid var(--line-2)',
+                                              color: revealed ? '#f59e0b' : 'var(--text-dim)',
                                             }}
-                                            title="Delete"
+                                            title={revealed ? 'Hide' : 'Reveal'}
                                           >
-                                            <Trash2 size={12} />
+                                            {revealed ? <EyeOff size={12} /> : <Eye size={12} />}
                                           </button>
-                                        )}
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
-                      </>
-                    )}
-                  </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => copyStockValue(s.id, rawVal)}
+                                            className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer"
+                                            style={{
+                                              background: isCopied ? 'var(--accent-s)' : 'var(--glass)',
+                                              border: '1px solid var(--line-2)',
+                                              color: isCopied ? 'var(--accent)' : 'var(--text-dim)',
+                                            }}
+                                            title="Copy"
+                                          >
+                                            {isCopied ? <Check size={12} /> : <Copy size={12} />}
+                                          </button>
+                                          {!s.is_sold && (
+                                            <button
+                                              type="button"
+                                              onClick={() => delStock(s.id)}
+                                              className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer"
+                                              style={{
+                                                background: 'rgba(239,68,68,0.08)',
+                                                border: '1px solid rgba(239,68,68,0.2)',
+                                                color: '#ef4444',
+                                              }}
+                                              title="Delete"
+                                            >
+                                              <Trash2 size={12} />
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -4441,22 +5115,44 @@ export default function AdminDashboard() {
                   />
                 </Field>
                 <Field label="Password">
-                  <input
-                    style={inputStyle}
-                    type="text"
-                    value={skPass}
-                    onChange={(e) => setSkPass(e.target.value)}
-                  />
+                  <div className="relative">
+                    <input
+                      style={{ ...inputStyle, paddingRight: '2.4rem' }}
+                      type={showModalSecret ? 'text' : 'password'}
+                      value={skPass}
+                      onChange={(e) => setSkPass(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowModalSecret((v) => !v)}
+                      aria-label={showModalSecret ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 bg-transparent border-0 p-1 cursor-pointer"
+                      style={{ color: 'var(--text-mute)' }}
+                    >
+                      {showModalSecret ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
                 </Field>
               </>
             ) : (
               <Field label="Key Value">
-                <input
-                  style={inputStyle}
-                  type="text"
-                  value={skKey}
-                  onChange={(e) => setSkKey(e.target.value)}
-                />
+                <div className="relative">
+                  <input
+                    style={{ ...inputStyle, paddingRight: '2.4rem' }}
+                    type={showModalSecret ? 'text' : 'password'}
+                    value={skKey}
+                    onChange={(e) => setSkKey(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowModalSecret((v) => !v)}
+                    aria-label={showModalSecret ? 'Hide key' : 'Show key'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 bg-transparent border-0 p-1 cursor-pointer"
+                    style={{ color: 'var(--text-mute)' }}
+                  >
+                    {showModalSecret ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
               </Field>
             )}
             <div className="flex gap-2 pt-2">

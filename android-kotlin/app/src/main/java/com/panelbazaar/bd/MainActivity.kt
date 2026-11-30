@@ -70,6 +70,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var currentPageTrusted = false
 
+    @Volatile
+    private var activePaymentFlow = false
+
+    @Volatile
+    private var activePaymentHost: String? = null
+
     // Standalone mode: the built web app is bundled in the APK and served from a
     // virtual https origin, so no hosting is needed. Only used when WEB_APP_URL
     // points at that virtual host (the default).
@@ -232,7 +238,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        val startPath = NotificationHelper.sanitizePath(
+        val deepLinkPath = extractDeepLinkPath(intent?.data)
+        val startPath = deepLinkPath ?: NotificationHelper.sanitizePath(
             intent?.getStringExtra(NotificationHelper.EXTRA_TARGET_PATH)
         )
         loadAppPath(startPath)
@@ -272,6 +279,13 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotificationHelper.clearUnreadBadge(this)
+        val deepLinkPath = extractDeepLinkPath(intent.data)
+        if (!deepLinkPath.isNullOrBlank()) {
+            activePaymentFlow = false
+            activePaymentHost = null
+            loadAppPath(deepLinkPath)
+            return
+        }
         val path = intent.getStringExtra(NotificationHelper.EXTRA_TARGET_PATH)
         if (!path.isNullOrBlank()) {
             loadAppPath(NotificationHelper.sanitizePath(path))
@@ -283,11 +297,30 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun extractDeepLinkPath(data: Uri?): String? {
+        if (data == null) return null
+        if (!data.scheme.equals("panelbazaar", ignoreCase = true)) return null
+        val hostPart = data.host?.trim('/').orEmpty()
+        val pathPart = data.path?.trim('/').orEmpty()
+        val combined = when {
+            hostPart.isNotEmpty() && pathPart.isNotEmpty() -> "/$hostPart/$pathPart"
+            hostPart.isNotEmpty() -> "/$hostPart"
+            pathPart.isNotEmpty() -> "/$pathPart"
+            else -> "/"
+        }
+        val query = data.encodedQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+        return "$combined$query"
+    }
+
     private fun loadAppPath(path: String) {
         lastRequestedPath = path.ifBlank { "/" }
         val base = BuildConfig.WEB_APP_URL.trimEnd('/')
         val target = "$base$lastRequestedPath"
         currentPageTrusted = isTrustedUrl(target)
+        if (currentPageTrusted) {
+            activePaymentFlow = false
+            activePaymentHost = null
+        }
         webView.loadUrl(target)
     }
 
@@ -297,6 +330,55 @@ class MainActivity : AppCompatActivity() {
         return uri.scheme.equals("https", ignoreCase = true) &&
             !baseHost.isNullOrBlank() &&
             uri.host?.lowercase() == baseHost
+    }
+
+    private fun hostMatchesDomain(host: String?, domain: String): Boolean {
+        val h = host?.lowercase() ?: return false
+        val d = domain.lowercase()
+        return h == d || h.endsWith(".$d")
+    }
+
+    private fun isPaymentGatewayHost(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        val active = activePaymentHost
+        if (!active.isNullOrBlank() && hostMatchesDomain(h, active)) return true
+        return KNOWN_PAYMENT_DOMAINS.any { hostMatchesDomain(h, it) }
+    }
+
+    private fun buildStoreCallbackPath(uri: Uri): String? {
+        val path = uri.path ?: "/"
+        val query = uri.encodedQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+
+        val isCallbackRoute =
+            path.startsWith("/topup-success") ||
+                path.startsWith("/topup_success") ||
+                path.startsWith("/add-fund") ||
+                path.startsWith("/transactions") ||
+                path.startsWith("/orders")
+
+        if (isCallbackRoute) {
+            val normalizedPath = if (path.startsWith("/topup_success")) "/topup-success" else path
+            return "$normalizedPath$query"
+        }
+
+        val hasPaymentParams =
+            uri.getQueryParameter("session_id") != null ||
+                uri.getQueryParameter("txn_id") != null ||
+                uri.getQueryParameter("transaction_id") != null
+
+        val isKnownStoreDomain =
+            host.endsWith(".pages.dev") ||
+                host.endsWith(".netlify.app") ||
+                host.endsWith(".great-site.net") ||
+                host.endsWith(".page.gd")
+
+        if (isKnownStoreDomain || (hasPaymentParams && !isPaymentGatewayHost(host))) {
+            val safePath = if (path.isBlank()) "/" else path
+            return "$safePath$query"
+        }
+
+        return null
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -336,7 +418,13 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                currentPageTrusted = isTrustedUrl(url)
+                val trusted = isTrustedUrl(url)
+                currentPageTrusted = trusted
+                if (trusted) {
+                    activePaymentFlow = false
+                    activePaymentHost = null
+                }
+                swipeRefresh.isEnabled = trusted || !activePaymentFlow
                 errorOverlay.visibility = View.GONE
                 super.onPageStarted(view, url, favicon)
             }
@@ -347,11 +435,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                currentPageTrusted = isTrustedUrl(url)
+                val trusted = isTrustedUrl(url)
+                currentPageTrusted = trusted
+                if (trusted) {
+                    activePaymentFlow = false
+                    activePaymentHost = null
+                }
+                swipeRefresh.isEnabled = trusted || !activePaymentFlow
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
                 CookieManager.getInstance().flush()
-                if (isStandaloneMode && view != null) {
+                if (isStandaloneMode && trusted && view != null) {
                     view.evaluateJavascript(
                         "if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}",
                         null
@@ -367,6 +461,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    swipeRefresh.isEnabled = true
                     swipeRefresh.isRefreshing = false
                     progressBar.visibility = View.GONE
                     errorDetailText.text = error?.description?.toString()
@@ -379,6 +474,7 @@ class MainActivity : AppCompatActivity() {
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
             ): Boolean {
+                swipeRefresh.isEnabled = true
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
                 errorDetailText.text = "Display renderer restarted. Tap Retry to reload."
@@ -389,13 +485,64 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: return true
+
+                if (scheme == "panelbazaar") {
+                    extractDeepLinkPath(uri)?.let { path ->
+                        activePaymentFlow = false
+                        activePaymentHost = null
+                        loadAppPath(path)
+                    }
+                    return true
+                }
+
                 if (scheme == "https" && uri.host?.lowercase() == baseHost) {
+                    activePaymentFlow = false
+                    activePaymentHost = null
                     return false
                 }
+
                 if (request?.isForMainFrame == false && (scheme == "https" || scheme == "http")) {
                     return false
                 }
-                if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel") {
+
+                if (scheme == "https" && activePaymentFlow) {
+                    buildStoreCallbackPath(uri)?.let { callbackPath ->
+                        activePaymentFlow = false
+                        activePaymentHost = null
+                        loadAppPath(callbackPath)
+                        return true
+                    }
+                    if (!EXTERNAL_SOCIAL_DOMAINS.any { hostMatchesDomain(uri.host, it) }) {
+                        return false
+                    }
+                }
+
+                if (scheme == "https" && isPaymentGatewayHost(uri.host)) {
+                    activePaymentFlow = true
+                    return false
+                }
+
+                if (scheme == "intent") {
+                    try {
+                        val parsedIntent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                        if (parsedIntent.resolveActivity(packageManager) != null) {
+                            startActivity(parsedIntent)
+                            return true
+                        }
+                        val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
+                        if (!fallbackUrl.isNullOrBlank() && fallbackUrl.startsWith("https://")) {
+                            view?.loadUrl(fallbackUrl)
+                            return true
+                        }
+                    } catch (_: Throwable) {
+                        // Fall through
+                    }
+                    return true
+                }
+
+                if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel" ||
+                    scheme == "bkash" || scheme == "nagad" || scheme == "rocket" || scheme == "upay"
+                ) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, uri))
                     } catch (_: Throwable) {
@@ -483,6 +630,30 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun preparePaymentCheckout(checkoutUrl: String) {
+            if (!currentPageTrusted) return
+            val parsed = try { Uri.parse(checkoutUrl) } catch (_: Throwable) { null } ?: return
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return
+            val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return
+            activePaymentHost = host
+            activePaymentFlow = true
+        }
+
+        @JavascriptInterface
+        fun openPaymentCheckout(checkoutUrl: String) {
+            if (!currentPageTrusted) return
+            val parsed = try { Uri.parse(checkoutUrl) } catch (_: Throwable) { null } ?: return
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return
+            val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return
+            activePaymentHost = host
+            activePaymentFlow = true
+            runOnUiThread {
+                swipeRefresh.isEnabled = false
+                webView.loadUrl(checkoutUrl)
+            }
+        }
 
         @JavascriptInterface
         fun getAppVersionCode(): Int = BuildConfig.VERSION_CODE
@@ -637,5 +808,30 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val STANDALONE_HOST = "appassets.androidplatform.net"
+        private val KNOWN_PAYMENT_DOMAINS = listOf(
+            "verifytaka.com",
+            "bkash.com",
+            "bka.sh",
+            "mynagad.com",
+            "nagad.com.bd",
+            "sslcommerz.com",
+            "uddoktapay.com",
+            "rupantorpay.com",
+            "piprapay.com",
+            "aamarpay.com",
+            "shurjopay.com.bd",
+            "paystation.com.bd"
+        )
+        private val EXTERNAL_SOCIAL_DOMAINS = listOf(
+            "wa.me",
+            "whatsapp.com",
+            "t.me",
+            "telegram.me",
+            "facebook.com",
+            "fb.com",
+            "youtube.com",
+            "youtu.be",
+            "m.me"
+        )
     }
 }

@@ -68,6 +68,28 @@ export default function AddFund() {
     loadHistory();
   }, [loadHistory]);
 
+  useEffect(() => {
+    const syncPendingTopup = () => {
+      if (document.visibilityState === 'hidden') return;
+      let pendingTs = 0;
+      try {
+        pendingTs = Number(sessionStorage.getItem('pb_pending_topup_check') || '0');
+      } catch {
+        pendingTs = 0;
+      }
+      if (!pendingTs || Date.now() - pendingTs > 30 * 60 * 1000) return;
+      refreshBalance().catch(() => {});
+      loadHistory().catch(() => {});
+    };
+
+    window.addEventListener('focus', syncPendingTopup);
+    document.addEventListener('visibilitychange', syncPendingTopup);
+    return () => {
+      window.removeEventListener('focus', syncPendingTopup);
+      document.removeEventListener('visibilitychange', syncPendingTopup);
+    };
+  }, [refreshBalance, loadHistory]);
+
   const switchTab = (tab: 'add' | 'history') => {
     setActiveTab(tab);
     setSearchParams(tab === 'history' ? { tab: 'history' } : {}, { replace: true });
@@ -103,8 +125,19 @@ export default function AddFund() {
       }
       const data = await response.json();
       if (data?.checkout_url) {
+        try {
+          sessionStorage.setItem('pb_pending_topup_check', String(Date.now()));
+        } catch {}
+        const bridge = (window as any).AndroidBridge;
         showSuccess('Redirecting to payment…');
-        window.location.href = data.checkout_url;
+        if (bridge?.openPaymentCheckout) {
+          bridge.openPaymentCheckout(data.checkout_url);
+        } else {
+          try {
+            bridge?.preparePaymentCheckout?.(data.checkout_url);
+          } catch {}
+          window.location.href = data.checkout_url;
+        }
       } else throw new Error('Checkout URL not received');
     } catch (err: any) {
       showError(err.message || 'Payment session failed');
