@@ -2,6 +2,7 @@ package com.panelbazaar.bd
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,12 +15,16 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Message
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -38,6 +43,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -53,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
+    private lateinit var externalNavBar: LinearLayout
+    private lateinit var externalDomainText: TextView
     private lateinit var errorOverlay: LinearLayout
     private lateinit var errorDetailText: TextView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -210,9 +219,79 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        val extBackBtn = TextView(this).apply {
+            text = "← Back"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(24, 18, 24, 18)
+            setOnClickListener {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    loadAppPath("/")
+                }
+            }
+        }
+        externalDomainText = TextView(this).apply {
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 12f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val extStoreBtn = TextView(this).apply {
+            text = "✕ Store"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
+            textSize = 13f
+            setPadding(24, 18, 24, 18)
+            setOnClickListener {
+                loadAppPath("/")
+            }
+        }
+        externalNavBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#111114"))
+            setPadding(12, 6, 12, 6)
+            visibility = View.GONE
+            addView(extBackBtn)
+            addView(externalDomainText)
+            addView(extStoreBtn)
+        }
+
+        val webContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            addView(
+                swipeRefresh,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(progressBar)
+        }
+
+        val shellLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            addView(
+                externalNavBar,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(webContainer)
+        }
+
         swipeRefresh.addView(contentContainer)
-        root.addView(swipeRefresh)
-        root.addView(progressBar)
+        root.addView(shellLayout)
         setContentView(root)
 
         configureWebView()
@@ -231,6 +310,8 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
                     webView.goBack()
+                } else if (!currentPageTrusted) {
+                    loadAppPath("/")
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -381,6 +462,141 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun updateExternalNavBar(url: String?, trusted: Boolean) {
+        if (trusted || url.isNullOrBlank() || url == "about:blank") {
+            externalNavBar.visibility = View.GONE
+        } else {
+            val host = try { Uri.parse(url).host?.lowercase() } catch (_: Throwable) { null }
+            externalDomainText.text = host ?: "In-App View"
+            externalNavBar.visibility = View.VISIBLE
+        }
+    }
+
+    private fun isOAuthUrl(uri: Uri): Boolean {
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (hostMatchesDomain(host, "accounts.google.com")) return true
+        val path = uri.path.orEmpty()
+        return hostMatchesDomain(host, "supabase.co") && path.startsWith("/auth/v1/authorize")
+    }
+
+    private fun openCustomTab(url: String) {
+        try {
+            val colorParams = CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(Color.parseColor("#0A0B0E"))
+                .setNavigationBarColor(Color.parseColor("#0A0B0E"))
+                .build()
+            val customTabsIntent = CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(colorParams)
+                .setShowTitle(true)
+                .setUrlBarHidingEnabled(true)
+                .build()
+            customTabsIntent.launchUrl(this, Uri.parse(url))
+        } catch (_: Throwable) {
+            webView.loadUrl(url)
+        }
+    }
+
+    private fun handleUriNavigation(uri: Uri, isForMainFrame: Boolean): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return true
+
+        if (scheme == "panelbazaar") {
+            extractDeepLinkPath(uri)?.let { path ->
+                activePaymentFlow = false
+                activePaymentHost = null
+                loadAppPath(path)
+            }
+            return true
+        }
+
+        if (scheme == "https" && uri.host?.lowercase() == baseHost) {
+            activePaymentFlow = false
+            activePaymentHost = null
+            return false
+        }
+
+        if (!isForMainFrame && (scheme == "https" || scheme == "http")) {
+            return false
+        }
+
+        if (scheme == "https" && isOAuthUrl(uri)) {
+            openCustomTab(uri.toString())
+            return true
+        }
+
+        if (scheme == "https" && activePaymentFlow) {
+            buildStoreCallbackPath(uri)?.let { callbackPath ->
+                activePaymentFlow = false
+                activePaymentHost = null
+                loadAppPath(callbackPath)
+                return true
+            }
+            return false
+        }
+
+        if (scheme == "https" && isPaymentGatewayHost(uri.host)) {
+            activePaymentFlow = true
+            return false
+        }
+
+        if (scheme == "intent") {
+            try {
+                val parsedIntent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    parsedIntent.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+                }
+                try {
+                    startActivity(parsedIntent)
+                    return true
+                } catch (_: Throwable) {
+                    val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
+                    if (!fallbackUrl.isNullOrBlank() && (fallbackUrl.startsWith("https://") || fallbackUrl.startsWith("http://"))) {
+                        webView.loadUrl(fallbackUrl)
+                        return true
+                    }
+                }
+            } catch (_: Throwable) {
+                // Fall through
+            }
+            return true
+        }
+
+        if (scheme == "mailto" || scheme == "tel" ||
+            scheme == "bkash" || scheme == "nagad" || scheme == "rocket" || scheme == "upay" ||
+            scheme == "whatsapp" || scheme == "tg" || scheme == "fb-messenger"
+        ) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, uri))
+            } catch (_: Throwable) {
+                Toast.makeText(this@MainActivity, "App not installed on device", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+
+        if ((scheme == "https" || scheme == "http") && EXTERNAL_SOCIAL_DOMAINS.any { hostMatchesDomain(uri.host, it) }) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val appIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+                    }
+                    startActivity(appIntent)
+                    return true
+                } catch (_: Throwable) {
+                    // No native app installed — open inside in-app WebView instead of Chrome
+                    return false
+                }
+            }
+            return false
+        }
+
+        // Keep all remaining https/http links strictly inside the in-app WebView
+        if (scheme == "https" || scheme == "http") {
+            return false
+        }
+
+        return true
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
         val cookieManager = CookieManager.getInstance()
@@ -399,10 +615,35 @@ class MainActivity : AppCompatActivity() {
             allowUniversalAccessFromFileURLs = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = true
             useWideViewPort = true
             loadWithOverviewMode = true
             if (isStandaloneMode) {
                 cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+        }
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            try {
+                val request = DownloadManager.Request(Uri.parse(url)).apply {
+                    setMimeType(mimetype)
+                    addRequestHeader("User-Agent", userAgent)
+                    val cookies = CookieManager.getInstance().getCookie(url)
+                    if (!cookies.isNullOrBlank()) {
+                        addRequestHeader("cookie", cookies)
+                    }
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                    setTitle(fileName)
+                    setDescription("Downloading file…")
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+                val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                dm.enqueue(request)
+                Toast.makeText(this@MainActivity, "Downloading inside app…", Toast.LENGTH_SHORT).show()
+            } catch (_: Throwable) {
+                Toast.makeText(this@MainActivity, "Could not start download", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -424,6 +665,7 @@ class MainActivity : AppCompatActivity() {
                     activePaymentFlow = false
                     activePaymentHost = null
                 }
+                updateExternalNavBar(url, trusted)
                 swipeRefresh.isEnabled = trusted || !activePaymentFlow
                 errorOverlay.visibility = View.GONE
                 super.onPageStarted(view, url, favicon)
@@ -441,6 +683,7 @@ class MainActivity : AppCompatActivity() {
                     activePaymentFlow = false
                     activePaymentHost = null
                 }
+                updateExternalNavBar(url, trusted)
                 swipeRefresh.isEnabled = trusted || !activePaymentFlow
                 swipeRefresh.isRefreshing = false
                 progressBar.visibility = View.GONE
@@ -484,79 +727,49 @@ class MainActivity : AppCompatActivity() {
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: return true
-
-                if (scheme == "panelbazaar") {
-                    extractDeepLinkPath(uri)?.let { path ->
-                        activePaymentFlow = false
-                        activePaymentHost = null
-                        loadAppPath(path)
-                    }
-                    return true
-                }
-
-                if (scheme == "https" && uri.host?.lowercase() == baseHost) {
-                    activePaymentFlow = false
-                    activePaymentHost = null
-                    return false
-                }
-
-                if (request?.isForMainFrame == false && (scheme == "https" || scheme == "http")) {
-                    return false
-                }
-
-                if (scheme == "https" && activePaymentFlow) {
-                    buildStoreCallbackPath(uri)?.let { callbackPath ->
-                        activePaymentFlow = false
-                        activePaymentHost = null
-                        loadAppPath(callbackPath)
-                        return true
-                    }
-                    if (!EXTERNAL_SOCIAL_DOMAINS.any { hostMatchesDomain(uri.host, it) }) {
-                        return false
-                    }
-                }
-
-                if (scheme == "https" && isPaymentGatewayHost(uri.host)) {
-                    activePaymentFlow = true
-                    return false
-                }
-
-                if (scheme == "intent") {
-                    try {
-                        val parsedIntent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
-                        if (parsedIntent.resolveActivity(packageManager) != null) {
-                            startActivity(parsedIntent)
-                            return true
-                        }
-                        val fallbackUrl = parsedIntent.getStringExtra("browser_fallback_url")
-                        if (!fallbackUrl.isNullOrBlank() && fallbackUrl.startsWith("https://")) {
-                            view?.loadUrl(fallbackUrl)
-                            return true
-                        }
-                    } catch (_: Throwable) {
-                        // Fall through
-                    }
-                    return true
-                }
-
-                if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel" ||
-                    scheme == "bkash" || scheme == "nagad" || scheme == "rocket" || scheme == "upay"
-                ) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: Throwable) {
-                        Toast.makeText(this@MainActivity, "No app found to open link", Toast.LENGTH_SHORT).show()
-                    }
-                    return true
-                }
-                return true
+                return handleUriNavigation(uri, request.isForMainFrame)
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val href = view?.hitTestResult?.extra
+                if (!href.isNullOrBlank()) {
+                    val uri = try { Uri.parse(href) } catch (_: Throwable) { null }
+                    if (uri != null) {
+                        if (!handleUriNavigation(uri, true)) {
+                            webView.loadUrl(href)
+                        }
+                        return false
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val tempWebView = WebView(this@MainActivity)
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        tempView: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val targetUri = request?.url
+                        if (targetUri != null && !handleUriNavigation(targetUri, true)) {
+                            this@MainActivity.webView.loadUrl(targetUri.toString())
+                        }
+                        tempView?.post { tempView.destroy() }
+                        return true
+                    }
+                }
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -630,6 +843,16 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
         @JavascriptInterface
         fun isNativeApp(): Boolean = true
+
+        @JavascriptInterface
+        fun openInAppAuth(authUrl: String) {
+            if (!currentPageTrusted) return
+            val parsed = try { Uri.parse(authUrl) } catch (_: Throwable) { null } ?: return
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return
+            runOnUiThread {
+                openCustomTab(authUrl)
+            }
+        }
 
         @JavascriptInterface
         fun preparePaymentCheckout(checkoutUrl: String) {

@@ -831,6 +831,32 @@ export async function signInWithGoogleOAuth(): Promise<{ completed: boolean }> {
     return { completed: true };
   }
 
+  const isNativeAndroid =
+    typeof window !== 'undefined' &&
+    (Boolean(window.AndroidBridge?.isNativeApp?.()) ||
+      window.location.hostname === 'appassets.androidplatform.net');
+
+  if (isNativeAndroid) {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: 'panelbazaar://auth/callback',
+        skipBrowserRedirect: true,
+        queryParams: { prompt: 'select_account' },
+      },
+    });
+    if (error) throw error;
+    if (!data?.url) {
+      throw new Error('Could not initialize Google authorization URL from Supabase.');
+    }
+    if (window.AndroidBridge?.openInAppAuth) {
+      window.AndroidBridge.openInAppAuth(data.url);
+    } else {
+      window.location.href = data.url;
+    }
+    return { completed: false };
+  }
+
   const redirectTo = `${window.location.origin}/auth/callback`;
   const isInIframe = (() => {
     try {

@@ -97,8 +97,13 @@ export default function Login() {
     setErrorMessage('');
     setResetSending(true);
     try {
+      const isNativeAndroid =
+        Boolean(window.AndroidBridge?.isNativeApp?.()) ||
+        window.location.hostname === 'appassets.androidplatform.net';
       const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
-        redirectTo: `${window.location.origin}/reset-password`,
+        redirectTo: isNativeAndroid
+          ? 'panelbazaar://reset-password'
+          : `${window.location.origin}/reset-password`,
       });
       if (error) throw error;
       setResetSent(true);

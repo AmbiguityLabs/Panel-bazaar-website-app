@@ -182,6 +182,9 @@ export interface ToastMessage {
 
 export interface NativeAndroidBridge {
   isNativeApp?: () => boolean;
+  openInAppAuth?: (authUrl: string) => void;
+  preparePaymentCheckout?: (checkoutUrl: string) => void;
+  openPaymentCheckout?: (checkoutUrl: string) => void;
   getAppVersionCode?: () => number;
   getAppVersionName?: () => string;
   checkForUpdate?: () => void;

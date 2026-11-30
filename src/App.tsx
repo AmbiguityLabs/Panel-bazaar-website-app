@@ -23,6 +23,7 @@ import StockRequest from './pages/StockRequest';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import ResetPassword from './pages/ResetPassword';
+import AuthCallback from './pages/AuthCallback';
 import AdminDashboard from './pages/AdminDashboard';
 
 function AppShell() {
@@ -45,6 +46,7 @@ function AppShell() {
         <Route path="/login"         element={<Login />} />
         <Route path="/register"      element={<Register />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route path="/topup/:id"     element={<ProductDetail />} />
         <Route path="/bundles"       element={<Bundles />} />
         <Route path="/add-fund"      element={<ProtectedRoute><AddFund /></ProtectedRoute>} />

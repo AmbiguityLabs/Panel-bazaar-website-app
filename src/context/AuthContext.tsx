@@ -208,9 +208,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const initSession = async () => {
       try {
+        const isPopupCallback =
+          typeof window !== 'undefined' &&
+          Boolean(window.opener && window.opener !== window) &&
+          window.location.pathname === '/auth/callback';
         const searchParams = new URLSearchParams(window.location.search);
         const code = searchParams.get('code');
-        if (hasRealSupabaseConfig && code) {
+        if (!isPopupCallback && hasRealSupabaseConfig && code) {
           const { data: existing } = await supabase.auth.getSession();
           if (!existing.session) {
             await supabase.auth.exchangeCodeForSession(code).catch((err) => {
@@ -221,7 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           searchParams.delete('state');
           const nextSearch = searchParams.toString();
           window.history.replaceState({}, '', window.location.pathname + (nextSearch ? `?${nextSearch}` : ''));
-        } else if (window.location.hash.includes('access_token=')) {
+        } else if (!isPopupCallback && window.location.hash.includes('access_token=')) {
           window.history.replaceState({}, '', window.location.pathname + window.location.search);
         }
       } catch {}
