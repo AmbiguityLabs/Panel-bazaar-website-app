@@ -1,12 +1,23 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { formatDurationFull } from '../utils/duration';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const rawSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
+const rawSupabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
 
-const hasRealConfig =
-  Boolean(supabaseUrl && supabaseUrl.startsWith('http')) &&
-  Boolean(supabaseAnonKey && supabaseAnonKey.length > 10);
+const isValidHttpUrl = (val?: string): val is string => {
+  if (!val) return false;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+const supabaseUrl = isValidHttpUrl(rawSupabaseUrl) ? rawSupabaseUrl : undefined;
+const supabaseAnonKey = rawSupabaseAnonKey && rawSupabaseAnonKey.length > 10 ? rawSupabaseAnonKey : undefined;
+
+const hasRealConfig = Boolean(supabaseUrl && supabaseAnonKey);
 
 export const hasRealSupabaseConfig = hasRealConfig;
 
@@ -244,7 +255,7 @@ function createMockSupabase(): SupabaseClient {
         return { ...defaultDb, ...JSON.parse(raw) };
       }
     } catch {}
-    return structuredClone(defaultDb);
+    return JSON.parse(JSON.stringify(defaultDb));
   };
 
   const saveDb = (db: any) => {
@@ -792,16 +803,26 @@ function createMockSupabase(): SupabaseClient {
   return mockClient as SupabaseClient;
 }
 
-export const supabase: SupabaseClient = hasRealConfig
-  ? createClient(supabaseUrl!, supabaseAnonKey!, {
+function initSupabaseClient(): SupabaseClient {
+  if (!hasRealConfig || !supabaseUrl || !supabaseAnonKey) {
+    return createMockSupabase();
+  }
+  try {
+    return createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         detectSessionInUrl: true,
         persistSession: true,
         autoRefreshToken: true,
         flowType: 'pkce',
       },
-    })
-  : createMockSupabase();
+    });
+  } catch (err) {
+    console.warn('[Supabase] Failed to initialize client, falling back to local store:', err);
+    return createMockSupabase();
+  }
+}
+
+export const supabase: SupabaseClient = initSupabaseClient();
 
 export async function signInWithGoogleOAuth(): Promise<{ completed: boolean }> {
   if (!hasRealConfig) {

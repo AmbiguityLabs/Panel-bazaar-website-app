@@ -1056,14 +1056,18 @@ export default function AdminDashboard() {
         (editPkg && ('duration_unit' in editPkg || 'duration_value' in editPkg)) ||
         packages.some((pk) => 'duration_unit' in pk || 'duration_value' in pk);
 
-      const writePackage = async (withExplicitCols: boolean) => {
+      const writePackage = async (withExplicitCols: boolean, overrideDays?: number) => {
         const pl = withExplicitCols
           ? {
               ...basePayload,
+              ...(overrideDays !== undefined ? { days: overrideDays } : {}),
               duration_unit: kgDurationUnit,
               duration_value: cleanDurationVal,
             }
-          : basePayload;
+          : {
+              ...basePayload,
+              ...(overrideDays !== undefined ? { days: overrideDays } : {}),
+            };
 
         if (editPkg) {
           return supabase.from('packages').update(pl).eq('id', editPkg.id).select('id');
@@ -1077,27 +1081,40 @@ export default function AdminDashboard() {
       };
 
       const preferExplicit = supportsDurationCols || packages.length === 0;
-      let { data, error } = await writePackage(preferExplicit);
+      let usedExplicit = preferExplicit;
+      let { data, error } = await writePackage(usedExplicit);
 
       // Transparent bidirectional fallback between upgraded schema and legacy `days` schema
       if (error) {
         const errCode = String(error?.code || '');
         const errMsg = String(error?.message || '');
         const missingDurationCol =
-          preferExplicit &&
+          usedExplicit &&
           (errCode === 'PGRST204' ||
             /duration_(unit|value)/i.test(errMsg) ||
             /42P10/.test(errCode) ||
             /no unique or exclusion constraint/i.test(errMsg));
         const missingLegacyConstraint =
-          !preferExplicit &&
+          !usedExplicit &&
           (errCode === '42P10' || /no unique or exclusion constraint/i.test(errMsg));
 
         if (missingDurationCol) {
+          usedExplicit = false;
           ({ data, error } = await writePackage(false));
         } else if (missingLegacyConstraint) {
+          usedExplicit = true;
           ({ data, error } = await writePackage(true));
         }
+      }
+
+      // If a legacy CHECK (days > 0) constraint rejects negative hour encoding, retry with 10000 + hours
+      if (
+        error &&
+        kgDurationUnit === 'hours' &&
+        cleanDurationVal < 10000 &&
+        (String(error?.code || '') === '23514' || /check constraint/i.test(String(error?.message || '')))
+      ) {
+        ({ data, error } = await writePackage(usedExplicit, 10000 + cleanDurationVal));
       }
 
       if (error) throw error;

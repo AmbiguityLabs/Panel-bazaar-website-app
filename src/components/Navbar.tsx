@@ -40,7 +40,12 @@ export default function Navbar() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const lastY = useRef(0);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [siteSettings?.site_logo_url]);
 
   // Lazy catalog state for global Ctrl+K store search
   const [searchLoaded, setSearchLoaded] = useState(false);
@@ -198,10 +203,11 @@ export default function Navbar() {
               flexShrink: 0,
             }}
           >
-            {siteSettings?.site_logo_url ? (
+            {siteSettings?.site_logo_url && !logoFailed ? (
               <img
                 src={siteSettings.site_logo_url}
                 alt="Logo"
+                onError={() => setLogoFailed(true)}
                 style={{
                   height: 30,
                   width: 30,

@@ -1,25 +1,42 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Layers, X, Download, Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
+import PullToRefresh from './PullToRefresh';
+import OfflineIndicator from './OfflineIndicator';
 
 const SPLASH_KEY = 'pb_splash_v2';
 
 function SplashScreen({ onDone }: { onDone: () => void }) {
   const [exiting, setExiting] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
   const { siteSettings } = useAuth();
+
   useEffect(() => {
-    const t = setTimeout(() => { setExiting(true); setTimeout(onDone, 500); }, 1400);
-    return () => clearTimeout(t);
+    setLogoFailed(false);
+  }, [siteSettings?.site_logo_url]);
+
+  useEffect(() => {
+    let innerTimer: ReturnType<typeof setTimeout> | undefined;
+    const t = setTimeout(() => {
+      setExiting(true);
+      innerTimer = setTimeout(onDone, 500);
+    }, 1400);
+    return () => {
+      clearTimeout(t);
+      if (innerTimer) clearTimeout(innerTimer);
+    };
   }, [onDone]);
+
   return (
     <div className={`app-splash ${exiting ? 'splash-exit' : ''}`}>
       <div className="app-splash__logo" style={{ overflow: 'hidden' }}>
-        {siteSettings?.site_logo_url ? (
-          <img 
-            src={siteSettings.site_logo_url} 
-            alt="Logo" 
-            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} 
+        {siteSettings?.site_logo_url && !logoFailed ? (
+          <img
+            src={siteSettings.site_logo_url}
+            alt="Logo"
+            onError={() => setLogoFailed(true)}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         ) : (
           <Layers size={28} color="var(--accent)" strokeWidth={1.6} />
@@ -37,8 +54,14 @@ function InstallBanner() {
   const [prompt, setPrompt] = useState<any>(null);
   const [show, setShow] = useState(false);
   const [notifShow, setNotifShow] = useState(false);
+  const isNativeWrapper =
+    typeof window !== 'undefined' &&
+    (Boolean((window as any).AndroidBridge?.isNativeApp?.()) ||
+      Boolean((window as any).Capacitor?.isNativePlatform?.()) ||
+      window.location.hostname === 'appassets.androidplatform.net');
 
   useEffect(() => {
+    if (isNativeWrapper) return;
     const handler = (e: Event) => {
       e.preventDefault();
       setPrompt(e);
@@ -47,15 +70,18 @@ function InstallBanner() {
     };
     window.addEventListener('beforeinstallprompt', handler as any);
     return () => window.removeEventListener('beforeinstallprompt', handler as any);
-  }, []);
+  }, [isNativeWrapper]);
 
-  // Notification prompt — show after install dismissed or after 8s
+  // Notification prompt — show after install dismissed or after 8s (browser only)
   useEffect(() => {
+    if (isNativeWrapper) return;
     if ('Notification' in window && Notification.permission === 'default') {
       const t = setTimeout(() => setNotifShow(true), 8000);
       return () => clearTimeout(t);
     }
-  }, []);
+  }, [isNativeWrapper]);
+
+  if (isNativeWrapper) return null;
 
   const install = async () => {
     if (!prompt) return;
@@ -138,14 +164,15 @@ export default function LumenShell({ children }: { children: React.ReactNode }) 
   const [showSplash, setShowSplash] = useState(() => {
     try { return !sessionStorage.getItem(SPLASH_KEY); } catch { return true; }
   });
-  const done = () => {
+  const done = useCallback(() => {
     try { sessionStorage.setItem(SPLASH_KEY, '1'); } catch {}
     setShowSplash(false);
-  };
+  }, []);
   return (
     <>
       {showSplash && <SplashScreen onDone={done} />}
-      <div style={{ position: 'relative', zIndex: 2 }}>{children}</div>
+      <PullToRefresh>{children}</PullToRefresh>
+      <OfflineIndicator />
       <InstallBanner />
     </>
   );

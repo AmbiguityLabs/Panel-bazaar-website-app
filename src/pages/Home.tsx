@@ -10,19 +10,69 @@ import { AlertCircle, Phone, Package as PackageIcon } from 'lucide-react';
 import { findProductCategory } from '../utils/maintenance';
 import { getDurationSearchTokens } from '../utils/duration';
 
+const CATALOG_CACHE_KEY = 'pb_catalog_snapshot_v1';
+
+interface CatalogSnapshot {
+  categories?: Category[];
+  products?: Product[];
+  packages?: Package[];
+  bundles?: CustomBundle[];
+  stockCounts?: { [k: string]: number };
+}
+
+function readCatalogSnapshot(): CatalogSnapshot | null {
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as CatalogSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCatalogSnapshot(patch: CatalogSnapshot) {
+  try {
+    const prev = readCatalogSnapshot() || {};
+    localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function warmProductImageCache(productsList: Product[]) {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  const urls = productsList
+    .map((p) => (typeof p.image_url === 'string' ? p.image_url.trim() : ''))
+    .filter(Boolean);
+  if (!urls.length) return;
+
+  navigator.serviceWorker.ready
+    .then((reg) => {
+      const target = reg.active || navigator.serviceWorker.controller;
+      target?.postMessage({ type: 'CACHE_PRODUCT_IMAGES', urls });
+    })
+    .catch(() => {});
+}
+
 export default function Home() {
   const { showError } = useToast();
   const { lang } = useLang();
   const isBn = lang === 'bn';
   const [searchParams] = useSearchParams();
 
-  const [products, setProducts] = useState<Product[]>([]);
-  const [packages, setPackages] = useState<Package[]>([]);
-  const [bundles, setBundles] = useState<CustomBundle[]>([]);
-  const [stockCounts, setStockCounts] = useState<{ [k: string]: number }>({});
-  const [categoryObjs, setCategoryObjs] = useState<Category[]>([]);
-  const [categories, setCategories] = useState<string[]>(['All']);
-  const [isLoading, setIsLoading] = useState(true);
+  const [products, setProducts] = useState<Product[]>(() => readCatalogSnapshot()?.products || []);
+  const [packages, setPackages] = useState<Package[]>(() => readCatalogSnapshot()?.packages || []);
+  const [bundles, setBundles] = useState<CustomBundle[]>(() => readCatalogSnapshot()?.bundles || []);
+  const [stockCounts, setStockCounts] = useState<{ [k: string]: number }>(
+    () => readCatalogSnapshot()?.stockCounts || {}
+  );
+  const [categoryObjs, setCategoryObjs] = useState<Category[]>(
+    () => readCatalogSnapshot()?.categories || []
+  );
+  const [categories, setCategories] = useState<string[]>(() => {
+    const cachedCats = readCatalogSnapshot()?.categories;
+    return cachedCats && cachedCats.length ? ['All', ...cachedCats.map((c) => c.name)] : ['All'];
+  });
+  const [isLoading, setIsLoading] = useState(() => !(readCatalogSnapshot()?.products?.length));
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState(() => searchParams.get('category') || 'All');
 
@@ -33,14 +83,20 @@ export default function Home() {
 
   useEffect(() => {
     async function loadCategories() {
-      const { data, error } = await supabase
-        .from('categories')
-        .select('*')
-        .eq('is_active', true)
-        .order('sort_order');
-      if (!error && data) {
-        setCategoryObjs(data as Category[]);
-        setCategories(['All', ...data.map((c: Category) => c.name)]);
+      try {
+        const { data, error } = await supabase
+          .from('categories')
+          .select('*')
+          .eq('is_active', true)
+          .order('sort_order');
+        if (!error && data) {
+          const cats = data as Category[];
+          setCategoryObjs(cats);
+          setCategories(['All', ...cats.map((c) => c.name)]);
+          writeCatalogSnapshot({ categories: cats });
+        }
+      } catch {
+        // Keep cached categories during poor connectivity
       }
     }
     loadCategories();
@@ -48,8 +104,9 @@ export default function Home() {
 
   useEffect(() => {
     async function load() {
+      const hadCached = Boolean(readCatalogSnapshot()?.products?.length);
       try {
-        setIsLoading(true);
+        if (!hadCached) setIsLoading(true);
         const [
           { data: p, error: pe },
           { data: pk, error: pke },
@@ -68,12 +125,24 @@ export default function Home() {
         s?.forEach((i: any) => {
           counts[i.package_id] = Number(i.available_count) || 0;
         });
-        setProducts(p || []);
-        setPackages(pk || []);
-        setBundles((bnd as CustomBundle[]) || []);
+        const nextProducts = (p as Product[]) || [];
+        const nextPackages = (pk as Package[]) || [];
+        const nextBundles = (bnd as CustomBundle[]) || [];
+        setProducts(nextProducts);
+        setPackages(nextPackages);
+        setBundles(nextBundles);
         setStockCounts(counts);
+        writeCatalogSnapshot({
+          products: nextProducts,
+          packages: nextPackages,
+          bundles: nextBundles,
+          stockCounts: counts,
+        });
+        warmProductImageCache(nextProducts);
       } catch {
-        showError('Failed to load catalog. Please refresh.');
+        if (!hadCached) {
+          showError('Failed to load catalog. Please refresh.');
+        }
       } finally {
         setIsLoading(false);
       }

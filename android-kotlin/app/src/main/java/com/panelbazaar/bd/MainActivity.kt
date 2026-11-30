@@ -9,22 +9,29 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +39,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
 import com.google.firebase.messaging.FirebaseMessaging
@@ -43,11 +53,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var progressBar: ProgressBar
+    private lateinit var errorOverlay: LinearLayout
+    private lateinit var errorDetailText: TextView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val bgExecutor = Executors.newSingleThreadScheduledExecutor()
+    private var lastRequestedPath: String = "/"
 
     private val baseHost: String? by lazy {
         Uri.parse(BuildConfig.WEB_APP_URL).host?.lowercase()
+    }
+
+    private val isStandaloneMode: Boolean by lazy {
+        baseHost == STANDALONE_HOST
     }
 
     @Volatile
@@ -93,6 +110,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
         NotificationHelper.ensureChannels(this)
         requestNotificationPermissionIfNeeded()
         initFcmTokenQuietly()
@@ -100,6 +122,16 @@ class MainActivity : AppCompatActivity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+
         swipeRefresh = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
             setProgressBackgroundColorSchemeColor(Color.parseColor("#111114"))
@@ -107,6 +139,10 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
         }
+        swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            errorOverlay.visibility != View.VISIBLE && webView.scrollY > 0
+        }
+
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = false
             max = 100
@@ -117,7 +153,58 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        swipeRefresh.addView(webView)
+        errorDetailText = TextView(this).apply {
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 32)
+        }
+        val errorTitle = TextView(this).apply {
+            text = "Unable to load store"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            gravity = Gravity.CENTER
+        }
+        val retryBtn = Button(this).apply {
+            text = "Retry"
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.brand_accent))
+            setTextColor(Color.WHITE)
+            setPadding(48, 20, 48, 20)
+            setOnClickListener {
+                errorOverlay.visibility = View.GONE
+                loadAppPath("/")
+            }
+        }
+        errorOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.BLACK)
+            setPadding(48, 48, 48, 48)
+            visibility = View.GONE
+            addView(errorTitle)
+            addView(errorDetailText)
+            addView(retryBtn)
+        }
+
+        val contentContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(
+                errorOverlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        swipeRefresh.addView(contentContainer)
         root.addView(swipeRefresh)
         root.addView(progressBar)
         setContentView(root)
@@ -125,7 +212,13 @@ class MainActivity : AppCompatActivity() {
         configureWebView()
 
         swipeRefresh.setOnRefreshListener {
-            webView.reload()
+            val hadError = errorOverlay.visibility == View.VISIBLE
+            errorOverlay.visibility = View.GONE
+            if (hadError || webView.url.isNullOrBlank() || webView.url == "about:blank") {
+                loadAppPath(lastRequestedPath)
+            } else {
+                webView.reload()
+            }
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -191,8 +284,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAppPath(path: String) {
+        lastRequestedPath = path.ifBlank { "/" }
         val base = BuildConfig.WEB_APP_URL.trimEnd('/')
-        val target = "$base$path"
+        val target = "$base$lastRequestedPath"
         currentPageTrusted = isTrustedUrl(target)
         webView.loadUrl(target)
     }
@@ -225,6 +319,9 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             useWideViewPort = true
             loadWithOverviewMode = true
+            if (isStandaloneMode) {
+                cacheMode = WebSettings.LOAD_NO_CACHE
+            }
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -232,28 +329,70 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): android.webkit.WebResourceResponse? {
                 val uri = request?.url ?: return null
-                if (baseHost == STANDALONE_HOST && uri.host?.lowercase() == STANDALONE_HOST) {
+                if (isStandaloneMode && uri.host?.lowercase() == STANDALONE_HOST) {
                     return assetLoader.shouldInterceptRequest(uri)
                 }
                 return null
             }
 
-            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 currentPageTrusted = isTrustedUrl(url)
+                errorOverlay.visibility = View.GONE
                 super.onPageStarted(view, url, favicon)
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                swipeRefresh.isRefreshing = false
+                super.onPageCommitVisible(view, url)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 currentPageTrusted = isTrustedUrl(url)
                 swipeRefresh.isRefreshing = false
+                progressBar.visibility = View.GONE
                 CookieManager.getInstance().flush()
+                if (isStandaloneMode && view != null) {
+                    view.evaluateJavascript(
+                        "if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}",
+                        null
+                    )
+                }
                 super.onPageFinished(view, url)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    swipeRefresh.isRefreshing = false
+                    progressBar.visibility = View.GONE
+                    errorDetailText.text = error?.description?.toString()
+                        ?: "Check your internet connection and try again."
+                    errorOverlay.visibility = View.VISIBLE
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                swipeRefresh.isRefreshing = false
+                progressBar.visibility = View.GONE
+                errorDetailText.text = "Display renderer restarted. Tap Retry to reload."
+                errorOverlay.visibility = View.VISIBLE
+                return true
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val scheme = uri.scheme?.lowercase() ?: return true
                 if (scheme == "https" && uri.host?.lowercase() == baseHost) {
+                    return false
+                }
+                if (request?.isForMainFrame == false && (scheme == "https" || scheme == "http")) {
                     return false
                 }
                 if (scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel") {
@@ -269,6 +408,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (newProgress in 1..99) {
                     progressBar.visibility = View.VISIBLE
