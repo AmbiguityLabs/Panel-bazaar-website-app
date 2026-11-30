@@ -27,6 +27,8 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const SITE_SETTINGS_CACHE_KEY = 'pb_site_settings_v1';
+
 const DEFAULT_SETTINGS: SiteSettings = {
   site_name: 'Panel Bazaar BD',
   site_logo_url: '',
@@ -52,6 +54,50 @@ function applyAccentColor(hex: string) {
   root.style.setProperty('--btn-accent-fg', luminance > 0.65 ? '#0A0B0E' : '#ffffff');
 }
 
+function readCachedSiteSettings(): SiteSettings {
+  try {
+    const raw = localStorage.getItem(SITE_SETTINGS_CACHE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_SETTINGS;
+    return {
+      ...DEFAULT_SETTINGS,
+      site_name: parsed.site_name || DEFAULT_SETTINGS.site_name,
+      site_logo_url: parsed.site_logo_url || '',
+      primary_color: parsed.primary_color || DEFAULT_SETTINGS.primary_color,
+      support_phone: parsed.support_phone || DEFAULT_SETTINGS.support_phone,
+      payout_tutorial: parsed.payout_tutorial || '',
+      launcher_icon_style: parsed.launcher_icon_style || 'default',
+      launcher_icon_url: parsed.launcher_icon_url || '',
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function writeCachedSiteSettings(settings: SiteSettings) {
+  try {
+    const cacheable: SiteSettings = {
+      site_name: settings.site_name,
+      site_logo_url:
+        settings.site_logo_url && settings.site_logo_url.length < 150_000
+          ? settings.site_logo_url
+          : '',
+      primary_color: settings.primary_color,
+      support_phone: settings.support_phone,
+      payout_tutorial: settings.payout_tutorial,
+      launcher_icon_style: settings.launcher_icon_style,
+      launcher_icon_url:
+        settings.launcher_icon_url && settings.launcher_icon_url.length < 150_000
+          ? settings.launcher_icon_url
+          : '',
+    };
+    localStorage.setItem(SITE_SETTINGS_CACHE_KEY, JSON.stringify(cacheable));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<(User & Partial<DbUser>) | null>(null);
@@ -59,7 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(true);
   const [balance, setBalance] = useState(0);
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => {
+    const cached = readCachedSiteSettings();
+    applyAccentColor(cached.primary_color);
+    return cached;
+  });
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   const clearPasswordRecovery = useCallback(() => setIsPasswordRecovery(false), []);
@@ -126,6 +176,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           app_update: settings.app_update || null,
         };
         setSiteSettings(merged);
+        writeCachedSiteSettings(merged);
         applyAccentColor(merged.primary_color);
         try {
           window.AndroidBridge?.setLauncherIconStyle?.(merged.launcher_icon_style || 'default');
@@ -146,6 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           app_update: parseAppUpdateConfig(row.app_update_config),
         };
         setSiteSettings(merged);
+        writeCachedSiteSettings(merged);
         applyAccentColor(merged.primary_color);
         try {
           window.AndroidBridge?.setLauncherIconStyle?.(merged.launcher_icon_style || 'default');
